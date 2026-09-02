@@ -94,3 +94,139 @@ func UVSphere(radius float32, rings, segments int) Data {
 	m.RecalculateNormals()
 	return m
 }
+
+func Circle(radius float32, segments int) Data {
+	if segments < 3 {
+		segments = 3
+	}
+	var verts []Vertex
+	verts = append(verts, Vertex{Position: rl.Vector3{Y: 0}, UV: rl.Vector2{X: 0.5, Y: 0.5}})
+	for s := 0; s < segments; s++ {
+		theta := 2 * math.Pi * float64(s) / float64(segments)
+		x := radius * float32(math.Cos(theta))
+		z := radius * float32(math.Sin(theta))
+		u := float32(math.Cos(theta))*0.5 + 0.5
+		vv := float32(math.Sin(theta))*0.5 + 0.5
+		verts = append(verts, Vertex{Position: rl.Vector3{X: x, Y: 0, Z: z}, UV: rl.Vector2{X: u, Y: vv}})
+	}
+	var faces []Face
+	for s := 0; s < segments; s++ {
+		next := (s + 1) % segments
+		faces = append(faces, Face{Indices: []int{0, 1 + s, 1 + next}})
+	}
+	m := Data{Vertices: verts, Faces: faces}
+	m.RebuildEdges()
+	m.RecalculateNormals()
+	return m
+}
+
+func Cylinder(radius, height float32, segments int) Data {
+	if segments < 3 {
+		segments = 3
+	}
+	hh := height / 2
+	var verts []Vertex
+	topCenter := len(verts)
+	verts = append(verts, Vertex{Position: rl.Vector3{Y: hh}, UV: rl.Vector2{X: 0.5, Y: 1}})
+	botCenter := len(verts)
+	verts = append(verts, Vertex{Position: rl.Vector3{Y: -hh}, UV: rl.Vector2{X: 0.5, Y: 0}})
+	topRingStart := len(verts)
+	for s := 0; s < segments; s++ {
+		theta := 2 * math.Pi * float64(s) / float64(segments)
+		x := radius * float32(math.Cos(theta))
+		z := radius * float32(math.Sin(theta))
+		u := float32(s) / float32(segments)
+		verts = append(verts, Vertex{Position: rl.Vector3{X: x, Y: hh, Z: z}, UV: rl.Vector2{X: u, Y: 1}})
+	}
+	botRingStart := len(verts)
+	for s := 0; s < segments; s++ {
+		theta := 2 * math.Pi * float64(s) / float64(segments)
+		x := radius * float32(math.Cos(theta))
+		z := radius * float32(math.Sin(theta))
+		u := float32(s) / float32(segments)
+		verts = append(verts, Vertex{Position: rl.Vector3{X: x, Y: -hh, Z: z}, UV: rl.Vector2{X: u, Y: 0}})
+	}
+	var faces []Face
+	for s := 0; s < segments; s++ {
+		next := (s + 1) % segments
+		faces = append(faces, Face{Indices: []int{topCenter, topRingStart + next, topRingStart + s}})
+		faces = append(faces, Face{Indices: []int{botCenter, botRingStart + s, botRingStart + next}})
+		faces = append(faces, Face{Indices: []int{topRingStart + s, topRingStart + next, botRingStart + next, botRingStart + s}})
+	}
+	m := Data{Vertices: verts, Faces: faces}
+	m.RebuildEdges()
+	m.RecalculateNormals()
+	return m
+}
+
+func Cone(radius, height float32, segments int) Data {
+	if segments < 3 {
+		segments = 3
+	}
+	hh := height / 2
+	var verts []Vertex
+	tipIdx := 0
+	verts = append(verts, Vertex{Position: rl.Vector3{Y: hh}, UV: rl.Vector2{X: 0.5, Y: 1}})
+	botCenter := len(verts)
+	verts = append(verts, Vertex{Position: rl.Vector3{Y: -hh}, UV: rl.Vector2{X: 0.5, Y: 0}})
+	botRingStart := len(verts)
+	for s := 0; s < segments; s++ {
+		theta := 2 * math.Pi * float64(s) / float64(segments)
+		x := radius * float32(math.Cos(theta))
+		z := radius * float32(math.Sin(theta))
+		u := float32(s) / float32(segments)
+		verts = append(verts, Vertex{Position: rl.Vector3{X: x, Y: -hh, Z: z}, UV: rl.Vector2{X: u, Y: 0}})
+	}
+	var faces []Face
+	for s := 0; s < segments; s++ {
+		next := (s + 1) % segments
+		faces = append(faces, Face{Indices: []int{tipIdx, botRingStart + s, botRingStart + next}})
+		faces = append(faces, Face{Indices: []int{botCenter, botRingStart + next, botRingStart + s}})
+	}
+	m := Data{Vertices: verts, Faces: faces}
+	m.RebuildEdges()
+	m.RecalculateNormals()
+	return m
+}
+
+func Torus(majorRadius, minorRadius float32, majorSeg, minorSeg int) Data {
+	if majorSeg < 3 {
+		majorSeg = 3
+	}
+	if minorSeg < 3 {
+		minorSeg = 3
+	}
+	var verts []Vertex
+	var faces []Face
+	for i := 0; i < majorSeg; i++ {
+		u := float32(i) / float32(majorSeg)
+		theta := 2 * math.Pi * float64(i) / float64(majorSeg)
+		cosT := float32(math.Cos(theta))
+		sinT := float32(math.Sin(theta))
+		for j := 0; j < minorSeg; j++ {
+			v := float32(j) / float32(minorSeg)
+			phi := 2 * math.Pi * float64(j) / float64(minorSeg)
+			cosP := float32(math.Cos(phi))
+			sinP := float32(math.Sin(phi))
+			x := (majorRadius + minorRadius*cosP) * cosT
+			y := minorRadius * sinP
+			z := (majorRadius + minorRadius*cosP) * sinT
+			verts = append(verts, Vertex{Position: rl.Vector3{X: x, Y: y, Z: z}, UV: rl.Vector2{X: u, Y: v}})
+		}
+	}
+	for i := 0; i < majorSeg; i++ {
+		nextI := (i + 1) % majorSeg
+		for j := 0; j < minorSeg; j++ {
+			nextJ := (j + 1) % minorSeg
+			v00 := i*minorSeg + j
+			v01 := i*minorSeg + nextJ
+			v10 := nextI*minorSeg + j
+			v11 := nextI*minorSeg + nextJ
+			faces = append(faces, Face{Indices: []int{v00, v10, v11, v01}})
+		}
+	}
+	m := Data{Vertices: verts, Faces: faces}
+	m.RebuildEdges()
+	m.RecalculateNormals()
+	return m
+}

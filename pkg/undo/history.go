@@ -26,6 +26,22 @@ func (s *Stack) Save(objs []mesh.Object, sel int) {
 			cp[i].Mesh.Faces[fi].Indices = append([]int(nil), f.Indices...)
 		}
 		cp[i].Mesh.Edges = append([]mesh.Edge(nil), o.Mesh.Edges...)
+		cp[i].DerivedMesh.Vertices = append([]mesh.Vertex(nil), o.DerivedMesh.Vertices...)
+		cp[i].DerivedMesh.Faces = make([]mesh.Face, len(o.DerivedMesh.Faces))
+		for fi, f := range o.DerivedMesh.Faces {
+			cp[i].DerivedMesh.Faces[fi] = f
+			cp[i].DerivedMesh.Faces[fi].Indices = append([]int(nil), f.Indices...)
+		}
+		cp[i].DerivedMesh.Edges = append([]mesh.Edge(nil), o.DerivedMesh.Edges...)
+		if len(o.Modifiers) > 0 {
+			cp[i].Modifiers = make([]mesh.ModifierItem, len(o.Modifiers))
+			for mi, mod := range o.Modifiers {
+				if mod != nil {
+					cp[i].Modifiers[mi] = mod.Clone()
+				}
+			}
+		}
+		cp[i].IsDirty = true
 	}
 	s.States = append(s.States, State{Objects: cp, SelID: sel})
 	s.Index = len(s.States) - 1

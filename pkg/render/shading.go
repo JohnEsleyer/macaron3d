@@ -1,6 +1,7 @@
 package render
 
 import (
+	"fmt"
 	"math"
 
 	rl "github.com/gen2brain/raylib-go/raylib"
@@ -74,7 +75,7 @@ func StudioLighting(baseColor [4]float32, normal rl.Vector3, viewDir rl.Vector3,
 }
 
 // DrawStudioGrid renders a clean viewport grid with X (Red) and Z (Blue) axis accents.
-func DrawStudioGrid(slices int, spacing float32) {
+func DrawStudioGrid(slices int, spacing float32, showUnits bool) {
 	halfSlices := slices / 2
 	totalSize := float32(halfSlices) * spacing
 
@@ -98,6 +99,35 @@ func DrawStudioGrid(slices int, spacing float32) {
 	// Colored Main Axes
 	rl.DrawLine3D(rl.Vector3{X: -totalSize, Y: 0, Z: 0}, rl.Vector3{X: totalSize, Y: 0, Z: 0}, rl.NewColor(220, 60, 60, 200)) // X Axis
 	rl.DrawLine3D(rl.Vector3{X: 0, Y: 0, Z: -totalSize}, rl.Vector3{X: 0, Y: 0, Z: totalSize}, rl.NewColor(60, 120, 240, 200)) // Z Axis
+}
+
+// DrawAxisUnitLabels2D draws 2D axis distance labels at screen edges
+func DrawAxisUnitLabels2D(cam rl.Camera3D, slices int, spacing float32) {
+	screenW := float32(rl.GetScreenWidth())
+	screenH := float32(rl.GetScreenHeight())
+	halfSlices := slices / 2
+	totalSize := float32(halfSlices) * spacing
+
+	type axisLabel struct {
+		label string
+		pos   rl.Vector3
+	}
+	var labels []axisLabel
+	for i := -halfSlices; i <= halfSlices; i++ {
+		if i == 0 || i%5 != 0 {
+			continue
+		}
+		pos := float32(i) * spacing
+		label := fmt.Sprintf("%d", i)
+		labels = append(labels, axisLabel{label, rl.Vector3{X: pos, Y: 0, Z: totalSize + 0.3}})
+		labels = append(labels, axisLabel{label, rl.Vector3{X: totalSize + 0.3, Y: 0, Z: pos}})
+	}
+	for _, lb := range labels {
+		sp := rl.GetWorldToScreen(lb.pos, cam)
+		if sp.X > 0 && sp.X < screenW && sp.Y > 0 && sp.Y < screenH {
+			rl.DrawText(lb.label, int32(sp.X), int32(sp.Y), 9, rl.NewColor(200, 200, 200, 140))
+		}
+	}
 }
 
 func CheckerTexture() rl.Texture2D {

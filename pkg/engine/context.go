@@ -4,6 +4,7 @@ import (
 	"macaron/pkg/camera"
 	"macaron/pkg/mesh"
 	"macaron/pkg/project"
+	"macaron/pkg/render"
 	"macaron/pkg/undo"
 
 	rl "github.com/gen2brain/raylib-go/raylib"
@@ -12,10 +13,11 @@ import (
 type RenderMode int
 
 const (
-	RenderModeDefault   RenderMode = iota // Edit View: Solid lit faces + selection wireframes
-	RenderModeWireframe                   // Wireframe View: Transparent see-through wireframes (Blender-style)
-	RenderModeObject                      // Object View: Clean seamless rendered mesh (no lines, no handles)
-	RenderModeCustom                      // Custom: Tool manages 100% of Draw3D
+	RenderModeDefault   RenderMode = iota
+	RenderModeWireframe
+	RenderModeObject
+	RenderModeXRay
+	RenderModeCustom
 )
 
 type Context struct {
@@ -26,9 +28,9 @@ type Context struct {
 	SelID      int
 	RenderMode RenderMode
 
-	History undo.Stack
+	References *render.ReferenceManager
+	History    undo.Stack
 
-	// Live raycast
 	RayHit      bool
 	HitPos      rl.Vector3
 	HitNormal   rl.Vector3
@@ -37,6 +39,8 @@ type Context struct {
 
 	StatusMsg   string
 	StatusTimer float32
+
+	ShowAxisUnits bool
 }
 
 func (c *Context) ActiveObject() *mesh.Object {
@@ -52,7 +56,8 @@ func (c *Context) AddObject(name string, m mesh.Data) {
 	c.NextID++
 	o := mesh.Object{
 		ID: c.NextID, Name: name, Position: rl.Vector3{Y: 1}, Scale: rl.Vector3{X: 1, Y: 1, Z: 1},
-		Visible: true, Mesh: m, Material: mesh.Material{Color: [4]float32{0.82, 0.82, 0.84, 1}, Roughness: 0.4, Metallic: 0.1},
+		Visible: true, Selectable: true, Mesh: m, Material: mesh.Material{Color: [4]float32{0.82, 0.82, 0.84, 1}, Roughness: 0.4, Metallic: 0.1},
+		IsDirty: true,
 	}
 	c.Objects = append(c.Objects, o)
 	c.SelID = o.ID

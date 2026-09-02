@@ -87,7 +87,9 @@ func (vp *Viewport) HandleInput(allow bool) {
 	}
 }
 
-func (vp *Viewport) Snap(view string, ortho bool) {
+// Snap orients the camera to canonical views, preserving current orthographic/perspective state
+// unless forceOrtho is provided and set to true.
+func (vp *Viewport) Snap(view string, forceOrtho ...bool) {
 	switch view {
 	case "Front":
 		vp.Yaw, vp.Pitch = 0, 0
@@ -104,7 +106,7 @@ func (vp *Viewport) Snap(view string, ortho bool) {
 	case "Iso":
 		vp.Yaw, vp.Pitch = 45, 30
 	}
-	if ortho {
+	if len(forceOrtho) > 0 && forceOrtho[0] {
 		vp.IsOrtho = true
 	}
 	vp.Update()

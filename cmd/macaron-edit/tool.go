@@ -1,0 +1,111 @@
+package main
+
+import (
+	"macaron/pkg/engine"
+	"macaron/pkg/mesh"
+)
+
+func (t *EditTool) Name() string        { return "Macaron Edit" }
+func (t *EditTool) Description() string { return "Polygonal modeling, non-destructive modifiers & blueprint tracing" }
+
+func (t *EditTool) Shortcuts() []engine.ShortcutHelp {
+	return []engine.ShortcutHelp{
+		{Key: "Alt + Z", Description: "Toggle X-Ray translucent shading for blueprint tracing"},
+		{Key: "Z", Description: "Toggle Wireframe / Solid shading"},
+		{Key: "G / R / S", Description: "Grab / Rotate / Scale (Infinite mouse warp + [1]=X, [2]=Y, [3]=Z)"},
+		{Key: "Shift", Description: "Fine precision modifier (0.12x speed)"},
+		{Key: "Ctrl", Description: "Snap to grid/angle increments"},
+		{Key: "E", Description: "Extrude selected faces along normal (Face mode)"},
+		{Key: "I", Description: "Inset selected faces inward (Face mode)"},
+		{Key: "F", Description: "PolyDraw face creator (click points, close on start)"},
+		{Key: "D / Shift+D", Description: "Duplicate selected objects or mesh faces"},
+		{Key: "Ctrl + R", Description: "Loop cut ring across quad faces"},
+		{Key: "K", Description: "Knife: connect two vertices across a face"},
+		{Key: "Ctrl + J", Description: "Join / Merge selected objects into one"},
+		{Key: "P", Description: "Separate selected faces into a new object"},
+		{Key: "X / Delete", Description: "Universal Delete: removes any selected mesh or sub-elements"},
+		{Key: "LMB Drag", Description: "Marquee box multi-select"},
+		{Key: "Shift+LMB", Description: "Add / Toggle multi-selection"},
+	}
+}
+
+func (t *EditTool) Init(ctx *engine.Context) error {
+	t.Mode = ModeObject
+	t.ViewMode = ViewEdit
+
+	t.ShowTopBar = false
+	t.ShowOutliner = false
+	t.ShowInspector = false
+	t.ShowModifiers = false
+	t.ShowReferences = false
+
+	t.HoveredVert = -1
+	t.HoveredEdge = -1
+	t.HoveredFace = -1
+	t.HoveredObj = -1
+
+	t.SelectedObjects = make(map[int]bool)
+	t.SelectedVerts = make(map[int]bool)
+	t.SelectedEdges = make(map[int]bool)
+	t.SelectedFaces = make(map[int]bool)
+
+	if len(ctx.Objects) == 0 {
+		ctx.AddObject("SceneRoot", mesh.Cube(2))
+	}
+	ctx.SelID = ctx.Objects[0].ID
+	t.SelectedObjects[ctx.SelID] = true
+	return nil
+}
+
+func (t *EditTool) OnSave(_ *engine.Context) error { return nil }
+
+func (t *EditTool) showBanner(msg string) {
+	t.BannerMsg = msg
+	t.BannerTimer = 3.5
+}
+
+func (t *EditTool) clearSubSelections() {
+	t.SelectedVerts = make(map[int]bool)
+	t.SelectedEdges = make(map[int]bool)
+	t.SelectedFaces = make(map[int]bool)
+}
+
+func (t *EditTool) hasSelection(ctx *engine.Context) bool {
+	if t.Mode == ModeObject || t.ViewMode == ViewObject {
+		return len(t.SelectedObjects) > 0
+	}
+	if t.Mode == ModeVertex {
+		return len(t.SelectedVerts) > 0
+	}
+	if t.Mode == ModeEdge {
+		return len(t.SelectedEdges) > 0
+	}
+	if t.Mode == ModeFace {
+		return len(t.SelectedFaces) > 0
+	}
+	return false
+}
+
+func (t *EditTool) isVertInSelectedEdges(obj *mesh.Object, vIdx int) bool {
+	for ei := range t.SelectedEdges {
+		if ei < len(obj.Mesh.Edges) {
+			if obj.Mesh.Edges[ei].V1 == vIdx || obj.Mesh.Edges[ei].V2 == vIdx {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (t *EditTool) isVertInSelectedFaces(obj *mesh.Object, vIdx int) bool {
+	for fi := range t.SelectedFaces {
+		if fi < len(obj.Mesh.Faces) {
+			for _, idx := range obj.Mesh.Faces[fi].Indices {
+				if idx == vIdx {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}

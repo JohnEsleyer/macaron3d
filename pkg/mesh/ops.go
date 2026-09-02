@@ -7,7 +7,6 @@ import (
 )
 
 // ExtrudeFace extrudes the given face along its normal by the specified distance
-// and returns the index of the newly created top face.
 func (m *Data) ExtrudeFace(faceIdx int, distance float32) int {
 	if faceIdx < 0 || faceIdx >= len(m.Faces) {
 		return -1
@@ -26,7 +25,6 @@ func (m *Data) ExtrudeFace(faceIdx int, distance float32) int {
 	}
 	offset := rl.Vector3Scale(norm, distance)
 
-	// Create duplicate vertices for the extruded top face
 	newIndices := make([]int, numVerts)
 	for i, oldIdx := range origIndices {
 		oldV := m.Vertices[oldIdx]
@@ -39,7 +37,6 @@ func (m *Data) ExtrudeFace(faceIdx int, distance float32) int {
 		})
 	}
 
-	// Create side quad faces
 	for i := 0; i < numVerts; i++ {
 		next := (i + 1) % numVerts
 		vBottom1 := origIndices[i]
@@ -55,7 +52,6 @@ func (m *Data) ExtrudeFace(faceIdx int, distance float32) int {
 		})
 	}
 
-	// Replace the original face with the new top cap face
 	m.Faces[faceIdx] = Face{
 		Indices: newIndices,
 		UVs:     origFace.UVs,
@@ -66,7 +62,7 @@ func (m *Data) ExtrudeFace(faceIdx int, distance float32) int {
 	return faceIdx
 }
 
-// InsetFace creates an inner polygon inside the face scaled down towards its center.
+// InsetFace creates an inner polygon inside the face scaled down towards its center
 func (m *Data) InsetFace(faceIdx int, factor float32) int {
 	if faceIdx < 0 || faceIdx >= len(m.Faces) || factor <= 0 {
 		return -1
@@ -83,7 +79,6 @@ func (m *Data) InsetFace(faceIdx int, factor float32) int {
 		return -1
 	}
 
-	// Create inset vertices
 	insetIndices := make([]int, numVerts)
 	for i, oldIdx := range origIndices {
 		p := m.Vertices[oldIdx].Position
@@ -98,7 +93,6 @@ func (m *Data) InsetFace(faceIdx int, factor float32) int {
 		})
 	}
 
-	// Create ring of faces connecting original edge to inset edge
 	for i := 0; i < numVerts; i++ {
 		next := (i + 1) % numVerts
 		m.Faces = append(m.Faces, Face{
@@ -109,7 +103,6 @@ func (m *Data) InsetFace(faceIdx int, factor float32) int {
 		})
 	}
 
-	// Inset center face replaces the original
 	m.Faces[faceIdx] = Face{
 		Indices: insetIndices,
 		UVs:     origFace.UVs,
@@ -120,7 +113,7 @@ func (m *Data) InsetFace(faceIdx int, factor float32) int {
 	return faceIdx
 }
 
-// SubdivideFace splits a face (tri or quad) into smaller quads/triangles.
+// SubdivideFace splits a face into smaller quads/triangles
 func (m *Data) SubdivideFace(faceIdx int) {
 	if faceIdx < 0 || faceIdx >= len(m.Faces) {
 		return
@@ -139,7 +132,6 @@ func (m *Data) SubdivideFace(faceIdx int) {
 		UV:       rl.Vector2{X: 0.5, Y: 0.5},
 	})
 
-	// Midpoint for each edge
 	midIndices := make([]int, n)
 	for i := 0; i < n; i++ {
 		next := (i + 1) % n
@@ -154,7 +146,6 @@ func (m *Data) SubdivideFace(faceIdx int) {
 		})
 	}
 
-	// Build child quads
 	newFaces := make([]Face, n)
 	for i := 0; i < n; i++ {
 		prevMid := (i - 1 + n) % n
@@ -208,13 +199,84 @@ func (m *Data) DeleteEdge(edgeIdx int) {
 	m.RecalculateNormals()
 }
 
-// DissolveOrDeleteVertex dissolves valence-2 vertices (joining connecting edges) or deletes the vertex and its incident faces
+// DissolveEdge dissolves the edge between two faces, merging them into a single polygon
+func (m *Data) DissolveEdge(edgeIdx int) bool {
+	if edgeIdx < 0 || edgeIdx >= len(m.Edges) {
+		return false
+	}
+	edge := m.Edges[edgeIdx]
+
+	var incidentFaces []int
+	for fi, f := range m.Faces {
+		n := len(f.Indices)
+		for i := 0; i < n; i++ {
+			v1, v2 := f.Indices[i], f.Indices[(i+1)%n]
+			if (v1 == edge.V1 && v2 == edge.V2) || (v1 == edge.V2 && v2 == edge.V1) {
+				incidentFaces = append(incidentFaces, fi)
+				break
+			}
+		}
+	}
+
+	if len(incidentFaces) != 2 {
+		return false
+	}
+
+	faIdx, fbIdx := incidentFaces[0], incidentFaces[1]
+	fa, fb := m.Faces[faIdx], m.Faces[fbIdx]
+
+	var newIndices []int
+	na := len(fa.Indices)
+	var edgePosA int
+	for i := 0; i < na; i++ {
+		v1, v2 := fa.Indices[i], fa.Indices[(i+1)%na]
+		if (v1 == edge.V1 && v2 == edge.V2) || (v1 == edge.V2 && v2 == edge.V1) {
+			edgePosA = i
+			break
+		}
+	}
+
+	nb := len(fb.Indices)
+	var edgePosB int
+	for i := 0; i < nb; i++ {
+		v1, v2 := fb.Indices[i], fb.Indices[(i+1)%nb]
+		if (v1 == edge.V1 && v2 == edge.V2) || (v1 == edge.V2 && v2 == edge.V1) {
+			edgePosB = i
+			break
+		}
+	}
+
+	for i := 0; i <= edgePosA; i++ {
+		newIndices = append(newIndices, fa.Indices[i])
+	}
+	for i := 2; i < nb; i++ {
+		newIndices = append(newIndices, fb.Indices[(edgePosB+i)%nb])
+	}
+	for i := edgePosA + 2; i < na; i++ {
+		newIndices = append(newIndices, fa.Indices[i])
+	}
+
+	if len(newIndices) < 3 {
+		return false
+	}
+
+	if faIdx > fbIdx {
+		faIdx, fbIdx = fbIdx, faIdx
+	}
+
+	m.Faces[faIdx] = Face{Indices: newIndices}
+	m.Faces = append(m.Faces[:fbIdx], m.Faces[fbIdx+1:]...)
+	m.RebuildEdges()
+	m.RecalculateNormals()
+	return true
+}
+
+// DissolveOrDeleteVertex dissolves valence-2 vertices or deletes vertex and incident faces
 func (m *Data) DissolveOrDeleteVertex(vertIdx int) {
 	if vertIdx < 0 || vertIdx >= len(m.Vertices) {
 		return
 	}
 
-	// Find all neighboring vertices connected by edges
 	neighbors := make([]int, 0)
 	for _, e := range m.Edges {
 		if e.V1 == vertIdx {
@@ -224,7 +286,6 @@ func (m *Data) DissolveOrDeleteVertex(vertIdx int) {
 		}
 	}
 
-	// If exactly 2 connecting edges, dissolve vertex and join edges
 	if len(neighbors) == 2 {
 		for fi := range m.Faces {
 			f := &m.Faces[fi]
@@ -236,7 +297,6 @@ func (m *Data) DissolveOrDeleteVertex(vertIdx int) {
 			}
 			f.Indices = newIndices
 		}
-		// Clean up degenerate faces with < 3 vertices
 		var validFaces []Face
 		for _, f := range m.Faces {
 			if len(f.Indices) >= 3 {
@@ -245,7 +305,6 @@ func (m *Data) DissolveOrDeleteVertex(vertIdx int) {
 		}
 		m.Faces = validFaces
 	} else {
-		// General deletion: remove any faces referencing this vertex
 		var validFaces []Face
 		for _, f := range m.Faces {
 			contains := false
@@ -262,10 +321,8 @@ func (m *Data) DissolveOrDeleteVertex(vertIdx int) {
 		m.Faces = validFaces
 	}
 
-	// Remove vertex from vertex array
 	m.Vertices = append(m.Vertices[:vertIdx], m.Vertices[vertIdx+1:]...)
 
-	// Decrement indices in faces and edges for shifted vertices
 	for fi := range m.Faces {
 		for ii := range m.Faces[fi].Indices {
 			if m.Faces[fi].Indices[ii] > vertIdx {
@@ -286,8 +343,121 @@ func (m *Data) DissolveOrDeleteVertex(vertIdx int) {
 	m.RecalculateNormals()
 }
 
-// CutFace splits a face along two 3D surface points P1 and P2
-func (m *Data) CutFace(faceIdx int, p1, p2 rl.Vector3) bool {
+// LoopCut performs a loop cut through connected quads along an initial edge
+func (m *Data) LoopCut(startEdgeIdx int, factor float32) bool {
+	if startEdgeIdx < 0 || startEdgeIdx >= len(m.Edges) {
+		return false
+	}
+	if factor <= 0.01 {
+		factor = 0.01
+	}
+	if factor >= 0.99 {
+		factor = 0.99
+	}
+
+	visitedFaces := make(map[int]bool)
+	type CutQuad struct {
+		FaceIdx   int
+		EdgeStart int
+		EdgeOpp   int
+	}
+
+	var cuts []CutQuad
+	curEdge := m.Edges[startEdgeIdx]
+
+	findOppositeInQuad := func(fi int, vA, vB int) (oppVA, oppVB int, ok bool) {
+		f := m.Faces[fi]
+		if len(f.Indices) != 4 {
+			return 0, 0, false
+		}
+		for i := 0; i < 4; i++ {
+			c1, c2 := f.Indices[i], f.Indices[(i+1)%4]
+			if (c1 == vA && c2 == vB) || (c1 == vB && c2 == vA) {
+				opp1, opp2 := f.Indices[(i+2)%4], f.Indices[(i+3)%4]
+				return opp1, opp2, true
+			}
+		}
+		return 0, 0, false
+	}
+
+	edgeMidpointVert := make(map[[2]int]int)
+	getOrAddSplitVert := func(v1, v2 int, fac float32) int {
+		k := [2]int{v1, v2}
+		if v1 > v2 {
+			k = [2]int{v2, v1}
+			fac = 1.0 - fac
+		}
+		if idx, ok := edgeMidpointVert[k]; ok {
+			return idx
+		}
+		p1 := m.Vertices[v1].Position
+		p2 := m.Vertices[v2].Position
+		newPos := rl.Vector3Add(p1, rl.Vector3Scale(rl.Vector3Subtract(p2, p1), fac))
+		newIdx := len(m.Vertices)
+		m.Vertices = append(m.Vertices, Vertex{Position: newPos, Normal: m.Vertices[v1].Normal})
+		edgeMidpointVert[k] = newIdx
+		return newIdx
+	}
+
+	queue := [][3]int{{curEdge.V1, curEdge.V2, -1}}
+	for len(queue) > 0 {
+		item := queue[0]
+		queue = queue[1:]
+		vA, vB, prevFace := item[0], item[1], item[2]
+
+		for fi, f := range m.Faces {
+			if fi == prevFace || visitedFaces[fi] || len(f.Indices) != 4 {
+				continue
+			}
+			hasEdge := false
+			for i := 0; i < 4; i++ {
+				c1, c2 := f.Indices[i], f.Indices[(i+1)%4]
+				if (c1 == vA && c2 == vB) || (c1 == vB && c2 == vA) {
+					hasEdge = true
+					break
+				}
+			}
+			if hasEdge {
+				visitedFaces[fi] = true
+				oppA, oppB, ok := findOppositeInQuad(fi, vA, vB)
+				if ok {
+					nv1 := getOrAddSplitVert(vA, vB, factor)
+					nv2 := getOrAddSplitVert(oppA, oppB, factor)
+					cuts = append(cuts, CutQuad{
+						FaceIdx: fi, EdgeStart: nv1, EdgeOpp: nv2,
+					})
+					queue = append(queue, [3]int{oppA, oppB, fi})
+				}
+				break
+			}
+		}
+	}
+
+	if len(cuts) == 0 {
+		return false
+	}
+
+	for _, cut := range cuts {
+		f := m.Faces[cut.FaceIdx]
+		if len(f.Indices) != 4 {
+			continue
+		}
+		nv1, nv2 := cut.EdgeStart, cut.EdgeOpp
+		v0, v1, v2, v3 := f.Indices[0], f.Indices[1], f.Indices[2], f.Indices[3]
+
+		q1 := Face{Indices: []int{v0, nv1, nv2, v3}}
+		q2 := Face{Indices: []int{nv1, v1, v2, nv2}}
+		m.Faces[cut.FaceIdx] = q1
+		m.Faces = append(m.Faces, q2)
+	}
+
+	m.RebuildEdges()
+	m.RecalculateNormals()
+	return true
+}
+
+// KnifeCut splits a face across two arbitrary points
+func (m *Data) KnifeCut(faceIdx int, p1, p2 rl.Vector3) bool {
 	if faceIdx < 0 || faceIdx >= len(m.Faces) {
 		return false
 	}
@@ -296,13 +466,11 @@ func (m *Data) CutFace(faceIdx int, p1, p2 rl.Vector3) bool {
 		return false
 	}
 
-	// Insert 2 new cut vertices
 	idx1 := len(m.Vertices)
 	m.Vertices = append(m.Vertices, Vertex{Position: p1, Normal: f.Normal})
 	idx2 := len(m.Vertices)
 	m.Vertices = append(m.Vertices, Vertex{Position: p2, Normal: f.Normal})
 
-	// Find the closest edge segments on the face to p1 and p2
 	findClosestEdge := func(p rl.Vector3) int {
 		bestEdge := 0
 		bestDist := float32(1e9)
@@ -330,7 +498,6 @@ func (m *Data) CutFace(faceIdx int, p1, p2 rl.Vector3) bool {
 		idx1, idx2 = idx2, idx1
 	}
 
-	// Poly 1
 	var poly1 []int
 	for i := 0; i <= e1; i++ {
 		poly1 = append(poly1, f.Indices[i])
@@ -340,7 +507,6 @@ func (m *Data) CutFace(faceIdx int, p1, p2 rl.Vector3) bool {
 		poly1 = append(poly1, f.Indices[i])
 	}
 
-	// Poly 2
 	var poly2 []int
 	poly2 = append(poly2, idx1)
 	for i := e1 + 1; i <= e2; i++ {
@@ -358,7 +524,215 @@ func (m *Data) CutFace(faceIdx int, p1, p2 rl.Vector3) bool {
 	return false
 }
 
-// CalculateAutoSmoothNormals groups adjacent face normals if angle <= thresholdAngleDeg.
+// CutFace splits a face along two 3D surface points (delegates to KnifeCut)
+func (m *Data) CutFace(faceIdx int, p1, p2 rl.Vector3) bool {
+	return m.KnifeCut(faceIdx, p1, p2)
+}
+
+// SeparateSelectedFaces extracts the given faces into a new mesh and removes them from the caller
+func (m *Data) SeparateSelectedFaces(selectedFaces map[int]bool) (separated Data) {
+	if len(selectedFaces) == 0 {
+		return Data{}
+	}
+
+	oldToNewVert := make(map[int]int)
+	var newFaces []Face
+	var remainingFaces []Face
+
+	for fi, f := range m.Faces {
+		if selectedFaces[fi] {
+			var newInds []int
+			for _, vi := range f.Indices {
+				if nvi, ok := oldToNewVert[vi]; ok {
+					newInds = append(newInds, nvi)
+				} else {
+					nvi = len(separated.Vertices)
+					oldToNewVert[vi] = nvi
+					separated.Vertices = append(separated.Vertices, m.Vertices[vi])
+					newInds = append(newInds, nvi)
+				}
+			}
+			newFaces = append(newFaces, Face{Indices: newInds, Normal: f.Normal})
+		} else {
+			remainingFaces = append(remainingFaces, f)
+		}
+	}
+
+	separated.Faces = newFaces
+	separated.RebuildEdges()
+	separated.RecalculateNormals()
+
+	m.Faces = remainingFaces
+	m.RebuildEdges()
+	m.RecalculateNormals()
+	return separated
+}
+
+// MergeObjects merges multiple Objects into a single meshData with world coordinates baked in
+func MergeObjects(objs []*Object) Data {
+	var combined Data
+	for _, o := range objs {
+		mat := o.GetLocalMatrix()
+		baseIdx := len(combined.Vertices)
+		for _, v := range o.Mesh.Vertices {
+			worldP := rl.Vector3Transform(v.Position, mat)
+			worldN := rl.Vector3Normalize(rl.Vector3Transform(v.Normal, rl.MatrixRotateXYZ(rl.Vector3{
+				X: o.Rotation.X * rl.Deg2rad,
+				Y: o.Rotation.Y * rl.Deg2rad,
+				Z: o.Rotation.Z * rl.Deg2rad,
+			})))
+			combined.Vertices = append(combined.Vertices, Vertex{
+				Position: worldP,
+				Normal:   worldN,
+				UV:       v.UV,
+			})
+		}
+		for _, f := range o.Mesh.Faces {
+			var inds []int
+			for _, idx := range f.Indices {
+				inds = append(inds, baseIdx+idx)
+			}
+			combined.Faces = append(combined.Faces, Face{Indices: inds, Normal: f.Normal})
+		}
+	}
+	combined.RebuildEdges()
+	combined.RecalculateNormals()
+	return combined
+}
+
+// ApplySolidify gives thickness to open or closed mesh geometry
+func (m *Data) ApplySolidify(thickness float32, offset float32) {
+	if len(m.Vertices) == 0 || thickness == 0 {
+		return
+	}
+	origNumVerts := len(m.Vertices)
+	origFaces := make([]Face, len(m.Faces))
+	copy(origFaces, m.Faces)
+
+	for i := 0; i < origNumVerts; i++ {
+		v := m.Vertices[i]
+		norm := v.Normal
+		if rl.Vector3Length(norm) < 0.001 {
+			norm = rl.Vector3{Y: 1}
+		}
+		offsetVec := rl.Vector3Scale(norm, -thickness*(1.0-offset))
+		m.Vertices = append(m.Vertices, Vertex{
+			Position: rl.Vector3Add(v.Position, offsetVec),
+			Normal:   rl.Vector3Scale(norm, -1.0),
+			UV:       v.UV,
+		})
+	}
+
+	for i := 0; i < origNumVerts; i++ {
+		norm := m.Vertices[i].Normal
+		if rl.Vector3Length(norm) < 0.001 {
+			norm = rl.Vector3{Y: 1}
+		}
+		m.Vertices[i].Position = rl.Vector3Add(m.Vertices[i].Position, rl.Vector3Scale(norm, thickness*offset))
+	}
+
+	for _, f := range origFaces {
+		n := len(f.Indices)
+		inverted := make([]int, n)
+		for i := 0; i < n; i++ {
+			inverted[i] = origNumVerts + f.Indices[n-1-i]
+		}
+		m.Faces = append(m.Faces, Face{Indices: inverted})
+	}
+
+	edgeCount := make(map[[2]int]int)
+	for _, f := range origFaces {
+		n := len(f.Indices)
+		for i := 0; i < n; i++ {
+			v1, v2 := f.Indices[i], f.Indices[(i+1)%n]
+			k := [2]int{v1, v2}
+			if v1 > v2 {
+				k = [2]int{v2, v1}
+			}
+			edgeCount[k]++
+		}
+	}
+
+	for k, count := range edgeCount {
+		if count == 1 {
+			v1, v2 := k[0], k[1]
+			v1Ext := origNumVerts + v1
+			v2Ext := origNumVerts + v2
+			m.Faces = append(m.Faces, Face{Indices: []int{v1, v2, v2Ext, v1Ext}})
+		}
+	}
+
+	m.RebuildEdges()
+	m.RecalculateNormals()
+}
+
+// ApplyMirror mirrors mesh along the chosen axis (0=X, 1=Y, 2=Z) and merges near the center
+func (m *Data) ApplyMirror(axis int, mergeThreshold float32) {
+	if len(m.Vertices) == 0 {
+		return
+	}
+	origNumVerts := len(m.Vertices)
+	vertMap := make([]int, origNumVerts)
+
+	for i := 0; i < origNumVerts; i++ {
+		pos := m.Vertices[i].Position
+		var val float32
+		if axis == 0 {
+			val = pos.X
+		} else if axis == 1 {
+			val = pos.Y
+		} else {
+			val = pos.Z
+		}
+
+		if float32(math.Abs(float64(val))) <= mergeThreshold {
+			if axis == 0 {
+				m.Vertices[i].Position.X = 0
+			} else if axis == 1 {
+				m.Vertices[i].Position.Y = 0
+			} else {
+				m.Vertices[i].Position.Z = 0
+			}
+			vertMap[i] = i
+		} else {
+			mirroredPos := pos
+			mirroredNorm := m.Vertices[i].Normal
+			if axis == 0 {
+				mirroredPos.X = -mirroredPos.X
+				mirroredNorm.X = -mirroredNorm.X
+			} else if axis == 1 {
+				mirroredPos.Y = -mirroredPos.Y
+				mirroredNorm.Y = -mirroredNorm.Y
+			} else {
+				mirroredPos.Z = -mirroredPos.Z
+				mirroredNorm.Z = -mirroredNorm.Z
+			}
+			newIdx := len(m.Vertices)
+			m.Vertices = append(m.Vertices, Vertex{
+				Position: mirroredPos,
+				Normal:   mirroredNorm,
+				UV:       m.Vertices[i].UV,
+			})
+			vertMap[i] = newIdx
+		}
+	}
+
+	origNumFaces := len(m.Faces)
+	for fi := 0; fi < origNumFaces; fi++ {
+		f := m.Faces[fi]
+		n := len(f.Indices)
+		mirroredIndices := make([]int, n)
+		for i := 0; i < n; i++ {
+			mirroredIndices[i] = vertMap[f.Indices[n-1-i]]
+		}
+		m.Faces = append(m.Faces, Face{Indices: mirroredIndices})
+	}
+
+	m.RebuildEdges()
+	m.RecalculateNormals()
+}
+
+// CalculateAutoSmoothNormals groups adjacent face normals if angle <= thresholdAngleDeg
 func (m *Data) CalculateAutoSmoothNormals(thresholdAngleDeg float32) {
 	cosThresh := float32(math.Cos(float64(thresholdAngleDeg * rl.Deg2rad)))
 	for i := range m.Faces {
@@ -394,6 +768,72 @@ func (m *Data) CalculateAutoSmoothNormals(thresholdAngleDeg float32) {
 			m.Vertices[i].Normal = rl.Vector3{Y: 1}
 		}
 	}
+}
+
+// ConnectVerticesOnFace connects two vertices on the same face, splitting it into two
+func (m *Data) ConnectVerticesOnFace(faceIdx, v1, v2 int) bool {
+	if faceIdx < 0 || faceIdx >= len(m.Faces) {
+		return false
+	}
+	f := m.Faces[faceIdx]
+	if len(f.Indices) < 4 {
+		return false
+	}
+	pos1, pos2 := -1, -1
+	for i, idx := range f.Indices {
+		if idx == v1 {
+			pos1 = i
+		}
+		if idx == v2 {
+			pos2 = i
+		}
+	}
+	if pos1 == -1 || pos2 == -1 || pos1 == pos2 {
+		return false
+	}
+	if pos1 > pos2 {
+		pos1, pos2 = pos2, pos1
+	}
+	if pos2-pos1 == 1 || (pos1 == 0 && pos2 == len(f.Indices)-1) {
+		return false
+	}
+
+	var poly1, poly2 []int
+	for i := pos1; i <= pos2; i++ {
+		poly1 = append(poly1, f.Indices[i])
+	}
+	for i := pos2; i < len(f.Indices); i++ {
+		poly2 = append(poly2, f.Indices[i])
+	}
+	for i := 0; i <= pos1; i++ {
+		poly2 = append(poly2, f.Indices[i])
+	}
+
+	if len(poly1) < 3 || len(poly2) < 3 {
+		return false
+	}
+
+	m.Faces[faceIdx] = Face{Indices: poly1, UVs: f.UVs}
+	m.Faces = append(m.Faces, Face{Indices: poly2, UVs: f.UVs})
+	m.RebuildEdges()
+	m.RecalculateNormals()
+	return true
+}
+
+// CreateFaceFromLoop creates a new face from a loop of vertex indices
+func (m *Data) CreateFaceFromLoop(indices []int) bool {
+	if len(indices) < 3 {
+		return false
+	}
+	for _, idx := range indices {
+		if idx < 0 || idx >= len(m.Vertices) {
+			return false
+		}
+	}
+	m.Faces = append(m.Faces, Face{Indices: indices})
+	m.RebuildEdges()
+	m.RecalculateNormals()
+	return true
 }
 
 // AutoGeneratePlanarUVs projects UVs based on face orientation

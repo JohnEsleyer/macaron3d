@@ -2,23 +2,60 @@ package mesh
 
 import rl "github.com/gen2brain/raylib-go/raylib"
 
+type ModifierItem interface {
+	ID() string
+	Type() string
+	IsEnabled() bool
+	SetEnabled(v bool)
+	ShowInEditMode() bool
+	Process(input *Data) Data
+	DrawUI() (changed bool)
+	Clone() ModifierItem
+}
+
 type Object struct {
-	ID        int
-	Name      string
-	ParentID  int // 0 means root or top-level
-	Position  rl.Vector3
-	Rotation  rl.Vector3 // Euler degrees
-	Scale     rl.Vector3
-	Visible   bool
-	Wireframe bool
-	Mesh      Data
-	Material  Material
+	ID         int
+	Name       string
+	ParentID   int
+	Position   rl.Vector3
+	Rotation   rl.Vector3
+	Scale      rl.Vector3
+	Visible    bool
+	Selectable bool
+	Wireframe  bool
+	Mesh       Data
+	DerivedMesh Data
+	Modifiers  []ModifierItem
+	IsDirty    bool
+	Material   Material
 }
 
 type Material struct {
 	Color     [4]float32
 	Roughness float32
 	Metallic  float32
+}
+
+func (o *Object) EvaluateModifiers() {
+	if !o.IsDirty && len(o.DerivedMesh.Vertices) > 0 {
+		return
+	}
+	res := o.Mesh
+	for _, mod := range o.Modifiers {
+		if mod != nil && mod.IsEnabled() {
+			res = mod.Process(&res)
+		}
+	}
+	o.DerivedMesh = res
+	o.IsDirty = false
+}
+
+func (o *Object) GetActiveMesh() *Data {
+	if len(o.Modifiers) > 0 {
+		o.EvaluateModifiers()
+		return &o.DerivedMesh
+	}
+	return &o.Mesh
 }
 
 func (o *Object) GetLocalMatrix() rl.Matrix {
@@ -55,16 +92,17 @@ func (o *Object) TransformPointWorld(p rl.Vector3, objects []Object) rl.Vector3 
 }
 
 func (o *Object) Raycast(ray rl.Ray) (hit bool, dist float32, faceIdx int) {
+	m := o.GetActiveMesh()
 	best := float32(1e9)
 	hitIdx := -1
-	for i, f := range o.Mesh.Faces {
+	for i, f := range m.Faces {
 		if len(f.Indices) < 3 {
 			continue
 		}
-		p0 := o.TransformPoint(o.Mesh.Vertices[f.Indices[0]].Position)
+		p0 := o.TransformPoint(m.Vertices[f.Indices[0]].Position)
 		for j := 1; j < len(f.Indices)-1; j++ {
-			p1 := o.TransformPoint(o.Mesh.Vertices[f.Indices[j]].Position)
-			p2 := o.TransformPoint(o.Mesh.Vertices[f.Indices[j+1]].Position)
+			p1 := o.TransformPoint(m.Vertices[f.Indices[j]].Position)
+			p2 := o.TransformPoint(m.Vertices[f.Indices[j+1]].Position)
 			c := rl.GetRayCollisionTriangle(ray, p0, p1, p2)
 			if c.Hit && c.Distance < best {
 				best = c.Distance

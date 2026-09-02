@@ -17,7 +17,7 @@ import (
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
 
-var showAboutDialog bool = false
+var showAboutDialog bool = true
 
 func Launch(targetDir string, tool Tool) {
 	if st, err := os.Stat(targetDir); err == nil && !st.IsDir() {
@@ -45,13 +45,36 @@ func Launch(targetDir string, tool Tool) {
 	be.CreateWindow(tool.Name()+" — Macaron", 1360, 840)
 
 	vp := camera.New()
-	ctx := &Context{Project: proj, Camera: &vp, HoveredFace: -1, HoveredVert: -1}
+	refMgr := render.NewReferenceManager()
+
+	frontPath := filepath.Join(proj.Root, "references", "front.png")
+	if _, err := os.Stat(frontPath); err == nil {
+		refMgr.LoadImage(frontPath, render.PlaneFront)
+	}
+	sidePath := filepath.Join(proj.Root, "references", "side.png")
+	if _, err := os.Stat(sidePath); err == nil {
+		refMgr.LoadImage(sidePath, render.PlaneRight)
+	}
+	topPath := filepath.Join(proj.Root, "references", "top.png")
+	if _, err := os.Stat(topPath); err == nil {
+		refMgr.LoadImage(topPath, render.PlaneTop)
+	}
+
+	ctx := &Context{
+		Project:     proj,
+		Camera:      &vp,
+		References:  refMgr,
+		HoveredFace: -1,
+		HoveredVert: -1,
+	}
 
 	if _, err := os.Stat(proj.MeshPath); err == nil {
 		if objs, err := io.ImportOBJ(proj.MeshPath); err == nil {
 			for _, o := range objs {
 				ctx.NextID++
 				o.ID = ctx.NextID
+				o.Selectable = true
+				o.IsDirty = true
 				ctx.Objects = append(ctx.Objects, o)
 			}
 			if len(ctx.Objects) > 0 {
@@ -63,6 +86,7 @@ func Launch(targetDir string, tool Tool) {
 		ctx.AddObject("Cube", mesh.Cube(2))
 	}
 
+	ctx.History.Save(ctx.Objects, ctx.SelID)
 	_ = tool.Init(ctx)
 
 	be.SetBeforeImGuiRenderHook(func() {
@@ -72,9 +96,57 @@ func Launch(targetDir string, tool Tool) {
 		}
 		allow := !imgui.CurrentIO().WantCaptureMouse() && !imgui.CurrentIO().WantCaptureKeyboard()
 		vp.HandleInput(allow)
+
+		if allow {
+			ctrl := rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl)
+			shift := rl.IsKeyDown(rl.KeyLeftShift) || rl.IsKeyDown(rl.KeyRightShift)
+			if ctrl && rl.IsKeyPressed(rl.KeyZ) {
+				if shift {
+					if state, ok := ctx.History.Redo(); ok {
+						ctx.Objects = state.Objects
+						ctx.SelID = state.SelID
+						ctx.SetStatus("Redo")
+					}
+				} else {
+					if state, ok := ctx.History.Undo(); ok {
+						ctx.Objects = state.Objects
+						ctx.SelID = state.SelID
+						ctx.SetStatus("Undo")
+					}
+				}
+			} else if ctrl && rl.IsKeyPressed(rl.KeyY) {
+				if state, ok := ctx.History.Redo(); ok {
+					ctx.Objects = state.Objects
+					ctx.SelID = state.SelID
+					ctx.SetStatus("Redo")
+				}
+			}
+
+			if rl.IsKeyPressed(rl.KeyKp1) {
+				if ctrl {
+					vp.Snap("Back")
+				} else {
+					vp.Snap("Front")
+				}
+			} else if rl.IsKeyPressed(rl.KeyKp3) {
+				if ctrl {
+					vp.Snap("Left")
+				} else {
+					vp.Snap("Right")
+				}
+			} else if rl.IsKeyPressed(rl.KeyKp7) {
+				if ctrl {
+					vp.Snap("Bottom")
+				} else {
+					vp.Snap("Top")
+				}
+			} else if rl.IsKeyPressed(rl.KeyKp5) {
+				vp.ToggleOrtho()
+			}
+		}
+
 		tool.Update(ctx, dt)
 
-		// Raycast
 		ctx.RayHit = false
 		ctx.HoveredFace = -1
 		if obj := ctx.ActiveObject(); obj != nil && allow {
@@ -82,13 +154,17 @@ func Launch(targetDir string, tool Tool) {
 			if hit, dist, fi := obj.Raycast(ray); hit {
 				ctx.RayHit = true
 				ctx.HitPos = rl.Vector3Add(ray.Position, rl.Vector3Scale(ray.Direction, dist))
-				ctx.HitNormal = obj.Mesh.Faces[fi].Normal
+				m := obj.GetActiveMesh()
+				if fi >= 0 && fi < len(m.Faces) {
+					ctx.HitNormal = m.Faces[fi].Normal
+				}
 				ctx.HoveredFace = fi
 			}
 		}
 
 		rl.BeginMode3D(vp.Camera)
-		render.DrawStudioGrid(32, 1.0)
+		render.DrawStudioGrid(32, 1.0, ctx.ShowAxisUnits)
+		ctx.References.Draw3D()
 
 		viewDir := rl.Vector3Subtract(vp.Camera.Position, vp.Camera.Target)
 
@@ -98,77 +174,81 @@ func Launch(targetDir string, tool Tool) {
 				if !o.Visible {
 					continue
 				}
+				o.EvaluateModifiers()
+				m := o.GetActiveMesh()
 				sel := o.ID == ctx.SelID
 
-				// 1. Solid Faces (rendered in Default and Object modes)
-				if ctx.RenderMode == RenderModeDefault || ctx.RenderMode == RenderModeObject {
-					for fi, f := range o.Mesh.Faces {
+				if ctx.RenderMode == RenderModeDefault || ctx.RenderMode == RenderModeObject || ctx.RenderMode == RenderModeXRay {
+					for fi, f := range m.Faces {
 						if len(f.Indices) < 3 {
 							continue
 						}
 						isHov := (ctx.RenderMode == RenderModeDefault) && sel && fi == ctx.HoveredFace
 						col := render.StudioLighting(o.Material.Color, f.Normal, viewDir, isHov, sel && ctx.RenderMode == RenderModeDefault)
-						p0 := o.TransformPointWorld(o.Mesh.Vertices[f.Indices[0]].Position, ctx.Objects)
+						if ctx.RenderMode == RenderModeXRay {
+							col.A = 100
+						}
+						p0 := o.TransformPointWorld(m.Vertices[f.Indices[0]].Position, ctx.Objects)
 						for j := 1; j < len(f.Indices)-1; j++ {
-							p1 := o.TransformPointWorld(o.Mesh.Vertices[f.Indices[j]].Position, ctx.Objects)
-							p2 := o.TransformPointWorld(o.Mesh.Vertices[f.Indices[j+1]].Position, ctx.Objects)
+							p1 := o.TransformPointWorld(m.Vertices[f.Indices[j]].Position, ctx.Objects)
+							p2 := o.TransformPointWorld(m.Vertices[f.Indices[j+1]].Position, ctx.Objects)
 							rl.DrawTriangle3D(p0, p1, p2, col)
 						}
 					}
 				}
 
-				// 2. Wireframe Lines
-				if ctx.RenderMode == RenderModeWireframe {
-					// See-through Blender-style wireframe: all edges visible through models
+				if ctx.RenderMode == RenderModeWireframe || ctx.RenderMode == RenderModeXRay {
 					edgeCol := rl.NewColor(130, 145, 165, 200)
 					if sel {
 						edgeCol = rl.NewColor(255, 175, 40, 255)
 					}
-					for _, e := range o.Mesh.Edges {
-						p1 := o.TransformPointWorld(o.Mesh.Vertices[e.V1].Position, ctx.Objects)
-						p2 := o.TransformPointWorld(o.Mesh.Vertices[e.V2].Position, ctx.Objects)
-						rl.DrawLine3D(p1, p2, edgeCol)
+					for _, e := range m.Edges {
+						if e.V1 < len(m.Vertices) && e.V2 < len(m.Vertices) {
+							p1 := o.TransformPointWorld(m.Vertices[e.V1].Position, ctx.Objects)
+							p2 := o.TransformPointWorld(m.Vertices[e.V2].Position, ctx.Objects)
+							rl.DrawLine3D(p1, p2, edgeCol)
+						}
 					}
 				} else if ctx.RenderMode == RenderModeDefault {
-					// Edit Mode: wireframe accents on selected object
 					if sel {
-						for _, e := range o.Mesh.Edges {
-							p1 := o.TransformPointWorld(o.Mesh.Vertices[e.V1].Position, ctx.Objects)
-							p2 := o.TransformPointWorld(o.Mesh.Vertices[e.V2].Position, ctx.Objects)
-							rl.DrawLine3D(p1, p2, rl.NewColor(255, 175, 40, 240))
+						for _, e := range m.Edges {
+							if e.V1 < len(m.Vertices) && e.V2 < len(m.Vertices) {
+								p1 := o.TransformPointWorld(m.Vertices[e.V1].Position, ctx.Objects)
+								p2 := o.TransformPointWorld(m.Vertices[e.V2].Position, ctx.Objects)
+								rl.DrawLine3D(p1, p2, rl.NewColor(255, 175, 40, 240))
+							}
 						}
 					} else {
-						for _, e := range o.Mesh.Edges {
-							p1 := o.TransformPointWorld(o.Mesh.Vertices[e.V1].Position, ctx.Objects)
-							p2 := o.TransformPointWorld(o.Mesh.Vertices[e.V2].Position, ctx.Objects)
-							rl.DrawLine3D(p1, p2, rl.NewColor(30, 32, 38, 80))
+						for _, e := range m.Edges {
+							if e.V1 < len(m.Vertices) && e.V2 < len(m.Vertices) {
+								p1 := o.TransformPointWorld(m.Vertices[e.V1].Position, ctx.Objects)
+								p2 := o.TransformPointWorld(m.Vertices[e.V2].Position, ctx.Objects)
+								rl.DrawLine3D(p1, p2, rl.NewColor(30, 32, 38, 80))
+							}
 						}
 					}
 				}
-				// In RenderModeObject: absolutely NO wireframes or vertex outlines are drawn.
 			}
 		}
 
 		tool.Draw3D(ctx)
 		rl.EndMode3D()
+
+		sw := float32(rl.GetScreenWidth())
+		sh := float32(rl.GetScreenHeight())
+		if snapView := render.DrawNavigationGizmo(vp.Camera, sw, sh); snapView != "" {
+			vp.Snap(snapView)
+		}
 	})
 
 	be.Run(func() {
 		imgui.ClearSizeCallbackPool()
 		if imgui.BeginMainMenuBar() {
-			if imgui.BeginMenu("File") {
-				if imgui.MenuItemBool("Save (mesh.obj)") {
-					_ = io.ExportOBJ(proj.MeshPath, ctx.Objects)
-					_ = tool.OnSave(ctx)
-					ctx.SetStatus("Saved " + proj.MeshPath)
-				}
-				imgui.EndMenu()
-			}
 			if imgui.BeginMenu("View") {
 				for _, v := range []string{"Front", "Back", "Right", "Left", "Top", "Bottom", "Iso"} {
 					vv := v
 					if imgui.MenuItemBool(vv) {
-						vp.Snap(vv, true)
+						vp.Snap(vv)
 					}
 				}
 				if imgui.MenuItemBool("Toggle Ortho (Numpad 5)") {
@@ -186,36 +266,36 @@ func Launch(targetDir string, tool Tool) {
 		}
 
 		if showAboutDialog {
-			imgui.SetNextWindowSizeV(imgui.NewVec2(520, 420), imgui.CondFirstUseEver)
+			imgui.SetNextWindowPosV(imgui.NewVec2(340, 140), imgui.CondFirstUseEver, imgui.NewVec2(0, 0))
+			imgui.SetNextWindowSizeV(imgui.NewVec2(680, 490), imgui.CondFirstUseEver)
 			if imgui.BeginV("About — "+tool.Name(), &showAboutDialog, imgui.WindowFlagsNoCollapse) {
 				imgui.Text(tool.Name())
 				imgui.TextDisabled(tool.Description())
 				imgui.Separator()
 
-				imgui.TextWrapped("Note: Macaron micro-tools are specialized. Key bindings (such as 1, 2, 3, G, S, E) are context-dependent and optimized for this tool's workflow.")
+				imgui.TextWrapped("Zen startup mode: Viewport panels are collapsed. Summon Outliner, Modifiers, Reference Manager, and Inspector anytime from the 'Window' top menu.")
 				imgui.Spacing()
 
-				imgui.Text("Tool Shortcuts & Operations:")
+				imgui.Text("Specialized Keybindings & Modal Controls:")
 				imgui.Separator()
 				for _, sc := range tool.Shortcuts() {
-					imgui.BulletText(fmt.Sprintf("%-12s : %s", sc.Key, sc.Description))
+					imgui.BulletText(fmt.Sprintf("%-18s : %s", sc.Key, sc.Description))
 				}
 
 				imgui.Spacing()
-				imgui.Text("Standard Viewport Controls:")
+				imgui.Text("Standard Viewport Controls & Blueprint Navigation:")
 				imgui.Separator()
-				imgui.BulletText("MMB          : Orbit Camera")
-				imgui.BulletText("Shift + MMB  : Pan Camera")
-				imgui.BulletText("Wheel        : Zoom")
-				imgui.BulletText("Numpad 1/3/7 : Front / Right / Top View")
-				imgui.BulletText("Numpad 5     : Toggle Orthographic / Perspective")
+				imgui.BulletText("Top-Right Gizmo : Hover & click colored axes to snap orthographic views")
+				imgui.BulletText("MMB / Shift+MMB : Orbit / Pan Camera")
+				imgui.BulletText("Alt + Z         : Toggle X-Ray Translucency for tracing reference sheets")
+				imgui.BulletText("Ctrl + Z / Y    : Universal Undo / Redo")
+				imgui.BulletText("Numpad 1 / 3 / 7: Front / Right / Top View (Auto-snaps Ortho)")
 			}
 			imgui.End()
 		}
 
 		tool.DrawUI(ctx)
 
-		// Status Bar
 		io2 := imgui.CurrentIO()
 		msg := tool.Name() + " — " + tool.Description()
 		if ctx.StatusTimer > 0 {
