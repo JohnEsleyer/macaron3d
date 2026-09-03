@@ -456,7 +456,7 @@ func (m *Data) LoopCut(startEdgeIdx int, factor float32) bool {
 	return true
 }
 
-// KnifeCut splits a face across two arbitrary points
+// KnifeCut splits a face across two arbitrary points with topology preservation
 func (m *Data) KnifeCut(faceIdx int, p1, p2 rl.Vector3) bool {
 	if faceIdx < 0 || faceIdx >= len(m.Faces) {
 		return false
@@ -466,10 +466,23 @@ func (m *Data) KnifeCut(faceIdx int, p1, p2 rl.Vector3) bool {
 		return false
 	}
 
-	idx1 := len(m.Vertices)
-	m.Vertices = append(m.Vertices, Vertex{Position: p1, Normal: f.Normal})
-	idx2 := len(m.Vertices)
-	m.Vertices = append(m.Vertices, Vertex{Position: p2, Normal: f.Normal})
+	// Check if points are already close to existing vertices
+	findOrAddVert := func(p rl.Vector3) int {
+		for _, vi := range f.Indices {
+			if rl.Vector3Distance(m.Vertices[vi].Position, p) < 0.05 {
+				return vi
+			}
+		}
+		idx := len(m.Vertices)
+		m.Vertices = append(m.Vertices, Vertex{Position: p, Normal: f.Normal})
+		return idx
+	}
+
+	idx1 := findOrAddVert(p1)
+	idx2 := findOrAddVert(p2)
+	if idx1 == idx2 {
+		return false
+	}
 
 	findClosestEdge := func(p rl.Vector3) int {
 		bestEdge := 0
@@ -502,7 +515,10 @@ func (m *Data) KnifeCut(faceIdx int, p1, p2 rl.Vector3) bool {
 	for i := 0; i <= e1; i++ {
 		poly1 = append(poly1, f.Indices[i])
 	}
-	poly1 = append(poly1, idx1, idx2)
+	if poly1[len(poly1)-1] != idx1 {
+		poly1 = append(poly1, idx1)
+	}
+	poly1 = append(poly1, idx2)
 	for i := e2 + 1; i < len(f.Indices); i++ {
 		poly1 = append(poly1, f.Indices[i])
 	}
@@ -512,7 +528,9 @@ func (m *Data) KnifeCut(faceIdx int, p1, p2 rl.Vector3) bool {
 	for i := e1 + 1; i <= e2; i++ {
 		poly2 = append(poly2, f.Indices[i])
 	}
-	poly2 = append(poly2, idx2)
+	if poly2[len(poly2)-1] != idx2 {
+		poly2 = append(poly2, idx2)
+	}
 
 	if len(poly1) >= 3 && len(poly2) >= 3 {
 		m.Faces[faceIdx] = Face{Indices: poly1}
@@ -524,9 +542,63 @@ func (m *Data) KnifeCut(faceIdx int, p1, p2 rl.Vector3) bool {
 	return false
 }
 
-// CutFace splits a face along two 3D surface points (delegates to KnifeCut)
-func (m *Data) CutFace(faceIdx int, p1, p2 rl.Vector3) bool {
-	return m.KnifeCut(faceIdx, p1, p2)
+// BisectPlane slices all intersected mesh faces along an infinite 3D cutting plane (Screen Laser Cut)
+func (m *Data) BisectPlane(planePoint, planeNormal rl.Vector3, cutThrough bool, viewDir rl.Vector3) int {
+	cutCount := 0
+	origNumFaces := len(m.Faces)
+
+	for fi := 0; fi < origNumFaces; fi++ {
+		f := m.Faces[fi]
+		if len(f.Indices) < 3 {
+			continue
+		}
+
+		if !cutThrough && rl.Vector3DotProduct(f.Normal, viewDir) <= 0.0 {
+			continue
+		}
+
+		// Check which vertices lie on which side of the plane
+		dists := make([]float32, len(f.Indices))
+		hasPos, hasNeg := false, false
+		for i, vi := range f.Indices {
+			d := rl.Vector3DotProduct(rl.Vector3Subtract(m.Vertices[vi].Position, planePoint), planeNormal)
+			dists[i] = d
+			if d > 0.001 {
+				hasPos = true
+			} else if d < -0.001 {
+				hasNeg = true
+			}
+		}
+
+		// Face intersects cutting plane
+		if hasPos && hasNeg {
+			var interPoints []rl.Vector3
+			n := len(f.Indices)
+			for i := 0; i < n; i++ {
+				next := (i + 1) % n
+				d1, d2 := dists[i], dists[next]
+				if (d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0) {
+					t := d1 / (d1 - d2)
+					p1 := m.Vertices[f.Indices[i]].Position
+					p2 := m.Vertices[f.Indices[next]].Position
+					pt := rl.Vector3Add(p1, rl.Vector3Scale(rl.Vector3Subtract(p2, p1), t))
+					interPoints = append(interPoints, pt)
+				}
+			}
+
+			if len(interPoints) >= 2 {
+				if m.KnifeCut(fi, interPoints[0], interPoints[1]) {
+					cutCount++
+				}
+			}
+		}
+	}
+
+	if cutCount > 0 {
+		m.RebuildEdges()
+		m.RecalculateNormals()
+	}
+	return cutCount
 }
 
 // SeparateSelectedFaces extracts the given faces into a new mesh and removes them from the caller

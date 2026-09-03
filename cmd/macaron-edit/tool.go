@@ -6,26 +6,27 @@ import (
 )
 
 func (t *EditTool) Name() string        { return "Macaron Edit" }
-func (t *EditTool) Description() string { return "Polygonal modeling, non-destructive modifiers & blueprint tracing" }
+func (t *EditTool) Description() string { return "Polygonal modeling, non-destructive modifiers & 3D image planes" }
 
 func (t *EditTool) Shortcuts() []engine.ShortcutHelp {
 	return []engine.ShortcutHelp{
-		{Key: "Alt + Z", Description: "Toggle X-Ray translucent shading for blueprint tracing"},
+		{Key: "1 / 2 / 3 / 4", Description: "Switch Mode: 1=Object, 2=Vertex, 3=Edge, 4=Face"},
+		{Key: "K", Description: "Knife: Multi-cut chain (Click points -> [Space] to commit). Drag to Laser Slice"},
+		{Key: "Ctrl (in Knife)", Description: "Snap to Edge Midpoint (50%) and 25%/75% increments"},
+		{Key: "C (in Knife)", Description: "Toggle Cut-Through mode (bisect front + back faces)"},
+		{Key: "A / Shift (Knife)", Description: "Toggle Angle Constraint (lock cut to 15°/45°/90°)"},
+		{Key: "Space / Enter", Description: "Commit Knife cut chain or PolyDraw face"},
+		{Key: "G / R / S", Description: "Grab / Rotate / Scale (In modal: [1]=X, [2]=Y, [3]=Z axis)"},
+		{Key: "Alt + Z", Description: "Toggle X-Ray translucent shading"},
 		{Key: "Z", Description: "Toggle Wireframe / Solid shading"},
-		{Key: "G / R / S", Description: "Grab / Rotate / Scale (Infinite mouse warp + [1]=X, [2]=Y, [3]=Z)"},
-		{Key: "Shift", Description: "Fine precision modifier (0.12x speed)"},
-		{Key: "Ctrl", Description: "Snap to grid/angle increments"},
 		{Key: "E", Description: "Extrude selected faces along normal (Face mode)"},
 		{Key: "I", Description: "Inset selected faces inward (Face mode)"},
-		{Key: "F", Description: "PolyDraw face creator (click points, close on start)"},
-		{Key: "D / Shift+D", Description: "Duplicate selected objects or mesh faces"},
 		{Key: "Ctrl + R", Description: "Loop cut ring across quad faces"},
-		{Key: "K", Description: "Knife: connect two vertices across a face"},
+		{Key: "D / Shift+D", Description: "Duplicate selected objects or mesh faces"},
 		{Key: "Ctrl + J", Description: "Join / Merge selected objects into one"},
 		{Key: "P", Description: "Separate selected faces into a new object"},
-		{Key: "X / Delete", Description: "Universal Delete: removes any selected mesh or sub-elements"},
-		{Key: "LMB Drag", Description: "Marquee box multi-select"},
-		{Key: "Shift+LMB", Description: "Add / Toggle multi-selection"},
+		{Key: "X / Delete", Description: "Universal Delete: removes selected mesh elements"},
+		{Key: "Esc / RMB", Description: "Cancel current operation / Knife tool"},
 	}
 }
 
@@ -37,7 +38,7 @@ func (t *EditTool) Init(ctx *engine.Context) error {
 	t.ShowOutliner = false
 	t.ShowInspector = false
 	t.ShowModifiers = false
-	t.ShowReferences = false
+	t.ShowImagePlanes = false
 
 	t.HoveredVert = -1
 	t.HoveredEdge = -1

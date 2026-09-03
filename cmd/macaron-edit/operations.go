@@ -7,20 +7,19 @@ import (
 
 	"macaron/pkg/engine"
 	"macaron/pkg/mesh"
-	"macaron/pkg/render"
 
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
 
-func (t *EditTool) importReferenceFile(ctx *engine.Context, srcPath string, plane render.AxisPlane) {
+func (t *EditTool) importImagePlaneFile(ctx *engine.Context, srcPath string) {
 	if _, err := os.Stat(srcPath); err != nil {
 		t.showBanner("File not found: " + srcPath)
 		return
 	}
 
-	refDir := filepath.Join(ctx.Project.Root, "references")
-	_ = os.MkdirAll(refDir, 0755)
-	destPath := filepath.Join(refDir, filepath.Base(srcPath))
+	texDir := filepath.Join(ctx.Project.Root, "textures")
+	_ = os.MkdirAll(texDir, 0755)
+	destPath := filepath.Join(texDir, filepath.Base(srcPath))
 
 	if srcPath != destPath {
 		in, err := os.Open(srcPath)
@@ -34,8 +33,8 @@ func (t *EditTool) importReferenceFile(ctx *engine.Context, srcPath string, plan
 		}
 	}
 
-	ctx.References.LoadImage(destPath, plane)
-	t.showBanner("Loaded reference into project: " + filepath.Base(destPath))
+	ctx.ImagePlanes.SummonImage(destPath, rl.Vector3{Y: 1.5})
+	t.showBanner("Imported 3D Image Plane: " + filepath.Base(destPath))
 }
 
 func (t *EditTool) duplicateSelection(ctx *engine.Context) {
@@ -101,7 +100,7 @@ func (t *EditTool) joinSelectedObjects(ctx *engine.Context) {
 		Material: toMerge[0].Material,
 		IsDirty:  true,
 	}
-	ctx.Objects = append(remaining, joinedObj)
+	ctx.Objects = append(ctx.Objects, joinedObj)
 	ctx.SelID = joinedObj.ID
 	t.SelectedObjects = map[int]bool{ctx.SelID: true}
 	ctx.History.Save(ctx.Objects, ctx.SelID)
@@ -263,48 +262,4 @@ func (t *EditTool) drawSilhouetteOutline(ctx *engine.Context, o *mesh.Object, co
 			rl.DrawLine3D(p1, p2, col)
 		}
 	}
-}
-
-func (t *EditTool) deleteObjectHierarchy(ctx *engine.Context, id int) {
-	var remaining []mesh.Object
-	for _, o := range ctx.Objects {
-		if o.ID != id && o.ParentID != id {
-			remaining = append(remaining, o)
-		}
-	}
-	ctx.Objects = remaining
-	if ctx.SelID == id && len(ctx.Objects) > 0 {
-		ctx.SelID = ctx.Objects[0].ID
-		t.SelectedObjects = map[int]bool{ctx.SelID: true}
-	}
-}
-
-func (t *EditTool) findFaceContainingBothVerts(obj *mesh.Object, v1, v2 int) int {
-	for fi, f := range obj.Mesh.Faces {
-		has1, has2 := false, false
-		for _, idx := range f.Indices {
-			if idx == v1 {
-				has1 = true
-			}
-			if idx == v2 {
-				has2 = true
-			}
-		}
-		if has1 && has2 {
-			return fi
-		}
-	}
-	return -1
-}
-
-func (t *EditTool) connectVerts(ctx *engine.Context, v1, v2 int) bool {
-	obj := ctx.ActiveObject()
-	if obj == nil {
-		return false
-	}
-	faceIdx := t.findFaceContainingBothVerts(obj, v1, v2)
-	if faceIdx == -1 {
-		return false
-	}
-	return obj.Mesh.ConnectVerticesOnFace(faceIdx, v1, v2)
 }

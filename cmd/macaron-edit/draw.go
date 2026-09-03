@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"path/filepath"
 	"strings"
 
 	"github.com/AllenDang/cimgui-go/imgui"
@@ -63,33 +64,37 @@ func (t *EditTool) Draw3D(ctx *engine.Context) {
 		}
 	}
 
-	if t.ActiveOp == OpKnife && ctx.ActiveObject() != nil {
-		obj := ctx.ActiveObject()
-		for vi, v := range obj.Mesh.Vertices {
-			wp := obj.TransformPointWorld(v.Position, ctx.Objects)
-			col := rl.NewColor(50, 200, 255, 230)
-			radius := float32(0.06)
-			if vi == t.KnifeVert1 {
-				col = rl.Gold
-				radius = 0.12
-			} else if vi == t.HoveredVert {
-				col = rl.Green
-				radius = 0.10
+	// 3D Rendering for Continuous Multi-Point Knife & Magnetic Snaps
+	if t.ActiveOp == OpKnife {
+		// Draw committed chain points & lines
+		for i, kp := range t.KnifeChain {
+			rl.DrawSphere(kp.PosWorld, 0.08, rl.Gold)
+			if i > 0 {
+				rl.DrawLine3D(t.KnifeChain[i-1].PosWorld, kp.PosWorld, rl.Yellow)
 			}
-			rl.DrawSphere(wp, radius, col)
 		}
-		if t.KnifeVert1 != -1 && t.KnifeVert1 < len(obj.Mesh.Vertices) {
-			p1 := obj.TransformPointWorld(obj.Mesh.Vertices[t.KnifeVert1].Position, ctx.Objects)
-			var p2 rl.Vector3
-			if t.HoveredVert != -1 && t.HoveredVert < len(obj.Mesh.Vertices) {
-				p2 = obj.TransformPointWorld(obj.Mesh.Vertices[t.HoveredVert].Position, ctx.Objects)
-			} else if ctx.RayHit {
-				p2 = ctx.HitPos
-			} else {
-				mouseRay := rl.GetMouseRay(rl.GetMousePosition(), ctx.Camera.Camera)
-				p2 = t.getRayPlaneIntersection(mouseRay, ctx.Camera.Camera)
+
+		// Draw preview line to current snapped position
+		if len(t.KnifeChain) > 0 {
+			lastPos := t.KnifeChain[len(t.KnifeChain)-1].PosWorld
+			lineCol := rl.Green
+			if t.KnifeCutThrough {
+				lineCol = rl.Magenta
 			}
-			rl.DrawLine3D(p1, p2, rl.Green)
+			rl.DrawLine3D(lastPos, t.KnifeCurPos, lineCol)
+		}
+
+		// Render Magnetic Snap Indicator at cursor
+		if t.KnifeSnapType == SnapVertex {
+			rl.DrawSphere(t.KnifeCurPos, 0.11, rl.NewColor(0, 255, 255, 255))
+			rl.DrawSphereWires(t.KnifeCurPos, 0.15, 8, 8, rl.White)
+		} else if t.KnifeSnapType == SnapEdgeMidpoint {
+			rl.DrawSphere(t.KnifeCurPos, 0.10, rl.Gold)
+			rl.DrawCubeWires(t.KnifeCurPos, 0.16, 0.16, 0.16, rl.Yellow)
+		} else if t.KnifeSnapType == SnapEdgePercent {
+			rl.DrawSphere(t.KnifeCurPos, 0.08, rl.NewColor(255, 150, 0, 255))
+		} else {
+			rl.DrawSphere(t.KnifeCurPos, 0.06, rl.NewColor(0, 255, 200, 220))
 		}
 	}
 
@@ -132,7 +137,7 @@ func (t *EditTool) Draw3D(ctx *engine.Context) {
 			for _, o := range ctx.Objects {
 				if o.ID == t.HoveredObj {
 					m := o.GetActiveMesh()
-					hovFill := rl.NewColor(255, 255, 255, 30)
+					hovFill := rl.NewColor(255, 255, 255, 45)
 					for _, f := range m.Faces {
 						if len(f.Indices) < 3 {
 							continue
@@ -149,7 +154,7 @@ func (t *EditTool) Draw3D(ctx *engine.Context) {
 						if e.V1 < len(m.Vertices) && e.V2 < len(m.Vertices) {
 							p1 := o.TransformPointWorld(m.Vertices[e.V1].Position, ctx.Objects)
 							p2 := o.TransformPointWorld(m.Vertices[e.V2].Position, ctx.Objects)
-							rl.DrawLine3D(p1, p2, rl.NewColor(255, 255, 255, 180))
+							rl.DrawLine3D(p1, p2, rl.NewColor(255, 255, 255, 200))
 						}
 					}
 				}
@@ -166,16 +171,19 @@ func (t *EditTool) Draw3D(ctx *engine.Context) {
 	if t.Mode == ModeVertex || t.ViewMode == ViewWireframe {
 		for vi, v := range obj.Mesh.Vertices {
 			wp := obj.TransformPointWorld(v.Position, ctx.Objects)
-			col := rl.NewColor(90, 190, 255, 255)
-			radius := float32(0.04)
+			col := rl.NewColor(80, 180, 255, 255)
+			radius := float32(0.045)
 			if t.SelectedVerts[vi] {
 				col = rl.Yellow
 				radius = 0.09
 			} else if vi == t.HoveredVert {
 				col = rl.White
-				radius = 0.07
+				radius = 0.08
 			}
 			rl.DrawSphere(wp, radius, col)
+			if vi == t.HoveredVert {
+				rl.DrawSphereWires(wp, radius+0.02, 8, 8, rl.NewColor(255, 255, 255, 220))
+			}
 		}
 	}
 
@@ -268,7 +276,7 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 		}
 
 		if imgui.BeginMenu("Overlays") {
-			imgui.MenuItemBoolPtr("Show Distance Units on Axis", "", &t.ShowAxisUnits)
+			imgui.MenuItemBoolPtr("Axis Grid Numbers", "", &ctx.ShowAxisUnits)
 			imgui.EndMenu()
 		}
 
@@ -276,7 +284,7 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 			imgui.MenuItemBoolPtr("Controls Top Bar", "", &t.ShowTopBar)
 			imgui.MenuItemBoolPtr("Outliner (Collections)", "", &t.ShowOutliner)
 			imgui.MenuItemBoolPtr("Modifier Stack", "", &t.ShowModifiers)
-			imgui.MenuItemBoolPtr("Reference Sheets", "", &t.ShowReferences)
+			imgui.MenuItemBoolPtr("3D Image Planes", "", &t.ShowImagePlanes)
 			imgui.MenuItemBoolPtr("Object Inspector", "", &t.ShowInspector)
 			imgui.EndMenu()
 		}
@@ -287,7 +295,7 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 		imgui.SetNextWindowPosV(imgui.NewVec2(10, 35), imgui.CondFirstUseEver, imgui.NewVec2(0, 0))
 		imgui.SetNextWindowSizeV(imgui.NewVec2(640, 95), imgui.CondFirstUseEver)
 		if imgui.BeginV("Controls##topbar", &t.ShowTopBar, imgui.WindowFlagsHorizontalScrollbar) {
-			modes := []string{"[1] Object Selection", "[2] Face Selection", "[3] Edge Selection", "[4] Vertex Selection"}
+			modes := []string{"[1] Object Mode", "[2] Vertex Mode", "[3] Edge Mode", "[4] Face Mode"}
 			curMode := int32(t.Mode)
 			imgui.SetNextItemWidth(170)
 			if imgui.BeginComboV("Mode", modes[curMode], 0) {
@@ -320,9 +328,9 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 			imgui.SameLine()
 			if imgui.Button("Knife [K]") {
 				t.ActiveOp = OpKnife
-				t.KnifeVert1 = -1
-				t.KnifeVert2 = -1
-				t.showBanner("Knife: Click 1st vertex then 2nd vertex (no Shift needed)")
+				t.KnifeChain = nil
+				t.KnifeIsLaserDrag = false
+				t.showBanner("Knife: Click chain points (or Drag to Laser Slice) | [Space]=Commit [C]=Cut-Through")
 			}
 			imgui.SameLine()
 			if imgui.Button("Loop Cut [Ctrl+R]") {
@@ -437,30 +445,55 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 		imgui.End()
 	}
 
-	if t.ShowReferences {
+	if t.ShowImagePlanes {
 		imgui.SetNextWindowPosV(imgui.NewVec2(displaySize.X-330, 515), imgui.CondFirstUseEver, imgui.NewVec2(0, 0))
-		imgui.SetNextWindowSizeV(imgui.NewVec2(310, 260), imgui.CondFirstUseEver)
-		if imgui.BeginV("Reference Sheets", &t.ShowReferences, imgui.WindowFlagsNone) {
-			imgui.InputTextWithHint("##refpath", "Path (e.g. front.png)", &t.ManualRefPath, 0, nil)
-			planes := []string{"Front (Num 1)", "Back (Ctrl+1)", "Right (Num 3)", "Left (Ctrl+3)", "Top (Num 7)", "Bottom (Ctrl+7)"}
-			imgui.ComboStrarr("Plane", &t.ManualRefPlane, planes, int32(len(planes)))
-			if imgui.Button("Import / Load Reference") && t.ManualRefPath != "" {
-				t.importReferenceFile(ctx, t.ManualRefPath, render.AxisPlane(t.ManualRefPlane))
-			}
-			imgui.Separator()
+		imgui.SetNextWindowSizeV(imgui.NewVec2(310, 290), imgui.CondFirstUseEver)
+		if imgui.BeginV("3D Image Planes", &t.ShowImagePlanes, imgui.WindowFlagsNone) {
+			imgui.TextDisabled("Scanned textures/ folder:")
+			available := render.ScanAvailableTextures(ctx.Project.Root)
 
-			for i := range ctx.References.Images {
-				ref := &ctx.References.Images[i]
-				if imgui.TreeNodeExStrV(fmt.Sprintf("%s##%d", ref.Name, ref.ID), imgui.TreeNodeFlagsDefaultOpen) {
-					imgui.Checkbox("Visible", &ref.Visible)
-					imgui.SliderFloat("Opacity", &ref.Opacity, 0.05, 1.0)
-					imgui.SliderFloat("Scale", &ref.Scale, 1.0, 50.0)
-					off := [2]float32{ref.Offset.X, ref.Offset.Y}
-					if imgui.DragFloat2("Offset", &off) {
-						ref.Offset = rl.Vector2{X: off[0], Y: off[1]}
+			if len(available) == 0 {
+				imgui.TextWrapped("No images found in textures/\nDrop .png or .jpg files into textures/ folder.")
+			} else {
+				for _, filename := range available {
+					imgui.BulletText(filename)
+					imgui.SameLine()
+					if imgui.SmallButton(fmt.Sprintf("+ Summon##%s", filename)) {
+						fullPath := filepath.Join(ctx.Project.Root, "textures", filename)
+						ctx.ImagePlanes.SummonImage(fullPath, rl.Vector3{Y: 1.5})
+						t.showBanner("Summoned " + filename + " to 3D scene")
 					}
-					if imgui.SmallButton("Remove") {
-						ctx.References.RemoveImage(ref.ID)
+				}
+			}
+
+			imgui.Separator()
+			imgui.TextDisabled("Active in 3D Scene:")
+
+			if len(ctx.ImagePlanes.Images) == 0 {
+				imgui.TextDisabled("No active image planes in scene.")
+			}
+
+			for i := range ctx.ImagePlanes.Images {
+				img := &ctx.ImagePlanes.Images[i]
+				if imgui.TreeNodeExStrV(fmt.Sprintf("%s##%d", img.Name, img.ID), imgui.TreeNodeFlagsDefaultOpen) {
+					imgui.Checkbox("Visible", &img.Visible)
+					imgui.SliderFloat("Opacity", &img.Opacity, 0.05, 1.0)
+
+					pos := [3]float32{img.Position.X, img.Position.Y, img.Position.Z}
+					if imgui.DragFloat3("Position", &pos) {
+						img.Position = rl.Vector3{X: pos[0], Y: pos[1], Z: pos[2]}
+					}
+					rot := [3]float32{img.Rotation.X, img.Rotation.Y, img.Rotation.Z}
+					if imgui.DragFloat3("Rotation", &rot) {
+						img.Rotation = rl.Vector3{X: rot[0], Y: rot[1], Z: rot[2]}
+					}
+					scal := [2]float32{img.Scale.X, img.Scale.Y}
+					if imgui.DragFloat2("Scale", &scal) {
+						img.Scale = rl.Vector2{X: scal[0], Y: scal[1]}
+					}
+
+					if imgui.SmallButton("Dismiss from Scene") {
+						ctx.ImagePlanes.RemoveImage(img.ID)
 						imgui.TreePop()
 						break
 					}
@@ -507,7 +540,7 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 	var badgeColor [4]float32
 
 	if t.ActiveOp == OpKnife {
-		modeLabel = "KNIFE MODE (CLICK 2 VERTICES)"
+		modeLabel = fmt.Sprintf("KNIFE (%d POINTS) [SPACE]=APPLY [C]=CUT-THRU [A]=ANGLE", len(t.KnifeChain))
 		badgeColor = [4]float32{0.20, 0.60, 0.95, 1.0}
 	} else if t.ActiveOp == OpLoopCut {
 		modeLabel = "EDGE LOOP CUT MODE"
@@ -518,17 +551,17 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 	} else {
 		switch t.Mode {
 		case ModeObject:
-			modeLabel = "OBJECT SELECTION"
+			modeLabel = "OBJECT MODE [1]"
 			badgeColor = [4]float32{0.95, 0.75, 0.15, 1.0}
-		case ModeFace:
-			modeLabel = "FACE SELECTION"
-			badgeColor = [4]float32{0.90, 0.50, 0.18, 1.0}
-		case ModeEdge:
-			modeLabel = "EDGE SELECTION"
-			badgeColor = [4]float32{0.20, 0.85, 0.55, 1.0}
 		case ModeVertex:
-			modeLabel = "VERTEX SELECTION"
+			modeLabel = "VERTEX MODE [2]"
 			badgeColor = [4]float32{0.20, 0.70, 0.95, 1.0}
+		case ModeEdge:
+			modeLabel = "EDGE MODE [3]"
+			badgeColor = [4]float32{0.20, 0.85, 0.55, 1.0}
+		case ModeFace:
+			modeLabel = "FACE MODE [4]"
+			badgeColor = [4]float32{0.90, 0.50, 0.18, 1.0}
 		}
 	}
 
@@ -557,7 +590,27 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 			drawList.AddRect(imgui.NewVec2(minX, minY), imgui.NewVec2(maxX, maxY), imRGBA(0, 0.75, 1.0, 0.85))
 		}
 
-		// 2. Top-Right Mode Indicator anchored directly under gizmo
+		// 2. Laser Knife Screen Drag Line
+		if t.ActiveOp == OpKnife && t.KnifeIsLaserDrag {
+			p1 := imgui.NewVec2(t.KnifeLaserStart.X, t.KnifeLaserStart.Y)
+			p2 := imgui.NewVec2(t.KnifeLaserEnd.X, t.KnifeLaserEnd.Y)
+			drawList.AddLineArgs(p1, p2, imRGBA(0.0, 1.0, 1.0, 0.95), 2.5)
+			drawList.AddCircleFilledV(p1, 5, imRGBA(1.0, 0.8, 0.0, 1.0), 16)
+			drawList.AddCircleFilledV(p2, 5, imRGBA(0.0, 1.0, 0.5, 1.0), 16)
+			drawList.AddTextVec2(imgui.NewVec2(p2.X+12, p2.Y-6), imRGBA(0, 1, 1, 1), "LASER BISECT")
+		}
+
+		// 3. Knife Snapping HUD Badge at cursor
+		if t.ActiveOp == OpKnife && t.KnifeSnapInfo != "" {
+			sp := rl.GetWorldToScreen(t.KnifeCurPos, ctx.Camera.Camera)
+			tagPos := imgui.NewVec2(sp.X+14, sp.Y-10)
+			tagW := float32(len(t.KnifeSnapInfo)*7 + 12)
+			drawList.AddRectFilledV(tagPos, imgui.NewVec2(tagPos.X+tagW, tagPos.Y+18), imRGBA(0.10, 0.12, 0.16, 0.88), 3, 0)
+			drawList.AddRectV(tagPos, imgui.NewVec2(tagPos.X+tagW, tagPos.Y+18), imRGBA(1.0, 0.85, 0.20, 0.90), 3, 1.0, 0)
+			drawList.AddTextVec2(imgui.NewVec2(tagPos.X+6, tagPos.Y+2), imRGBA(1, 1, 1, 1), t.KnifeSnapInfo)
+		}
+
+		// 4. Top-Right Mode Indicator
 		topRightText := "MODE: " + modeLabel
 		pillWidth := float32(len(topRightText)*7 + 24)
 		topRightX := displaySize.X - pillWidth - 16.0
@@ -570,20 +623,9 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 		drawList.AddRectV(p1, p2, imRGBA(badgeColor[0], badgeColor[1], badgeColor[2], 0.95), 4, 1.5, 0)
 		drawList.AddTextVec2(imgui.NewVec2(topRightX+12, topRightY+5), imRGBA(1, 1, 1, 1), topRightText)
 
-		// 3. Bottom-Left Modal Badge
-		hudBadgeY := displaySize.Y - 56.0
-		hudBadgeWidth := float32(len(modeLabel)*8 + 36)
-		b1 := imgui.NewVec2(16.0, hudBadgeY)
-		b2 := imgui.NewVec2(16.0+hudBadgeWidth, hudBadgeY+34.0)
-
-		drawList.AddRectFilledV(b1, b2, imRGBA(0.08, 0.10, 0.14, 0.92), 4, 0)
-		drawList.AddRectFilledV(b1, imgui.NewVec2(22.0, hudBadgeY+34.0), imRGBA(badgeColor[0], badgeColor[1], badgeColor[2], 1.0), 4, 0)
-		drawList.AddRectV(b1, b2, imRGBA(0.28, 0.32, 0.40, 0.90), 4, 1.0, 0)
-		drawList.AddTextVec2(imgui.NewVec2(30.0, hudBadgeY+9.0), imRGBA(1, 1, 1, 1), modeLabel)
-
-		// 4. Temporary Notification Banner
+		// 5. Notification Banner
 		if t.BannerTimer > 0 {
-			banY := hudBadgeY - 38.0
+			banY := displaySize.Y - 58.0
 			banW := float32(len(t.BannerMsg)*7 + 28)
 			if banW < 220 {
 				banW = 220
@@ -591,7 +633,8 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 			bn1 := imgui.NewVec2(16.0, banY)
 			bn2 := imgui.NewVec2(16.0+banW, banY+28.0)
 
-			drawList.AddRectFilledV(bn1, bn2, imRGBA(0.85, 0.22, 0.20, 0.92), 4, 0)
+			drawList.AddRectFilledV(bn1, bn2, imRGBA(0.12, 0.16, 0.22, 0.92), 4, 0)
+			drawList.AddRectV(bn1, bn2, imRGBA(0.35, 0.75, 1.0, 0.90), 4, 1.0, 0)
 			drawList.AddTextVec2(imgui.NewVec2(26.0, banY+6.0), imRGBA(1, 1, 1, 1), t.BannerMsg)
 		}
 	}

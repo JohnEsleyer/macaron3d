@@ -13,7 +13,7 @@ import (
 type RenderMode int
 
 const (
-	RenderModeDefault   RenderMode = iota
+	RenderModeDefault RenderMode = iota
 	RenderModeWireframe
 	RenderModeObject
 	RenderModeXRay
@@ -28,8 +28,8 @@ type Context struct {
 	SelID      int
 	RenderMode RenderMode
 
-	References *render.ReferenceManager
-	History    undo.Stack
+	ImagePlanes *render.ImagePlaneManager
+	History     undo.Stack
 
 	RayHit      bool
 	HitPos      rl.Vector3
@@ -40,7 +40,8 @@ type Context struct {
 	StatusMsg   string
 	StatusTimer float32
 
-	ShowAxisUnits bool
+	ShowAxisUnits  bool
+	AllowFaceHover bool
 }
 
 func (c *Context) ActiveObject() *mesh.Object {

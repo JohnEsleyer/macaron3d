@@ -44,28 +44,20 @@ func Launch(targetDir string, tool Tool) {
 	be.SetBgColor(imgui.NewVec4(0.13, 0.14, 0.17, 1.0))
 	be.CreateWindow(tool.Name()+" — Macaron", 1360, 840)
 
-	vp := camera.New()
-	refMgr := render.NewReferenceManager()
+	// Disable ESC key from abruptly closing the application window
+	rl.SetExitKey(0)
 
-	frontPath := filepath.Join(proj.Root, "references", "front.png")
-	if _, err := os.Stat(frontPath); err == nil {
-		refMgr.LoadImage(frontPath, render.PlaneFront)
-	}
-	sidePath := filepath.Join(proj.Root, "references", "side.png")
-	if _, err := os.Stat(sidePath); err == nil {
-		refMgr.LoadImage(sidePath, render.PlaneRight)
-	}
-	topPath := filepath.Join(proj.Root, "references", "top.png")
-	if _, err := os.Stat(topPath); err == nil {
-		refMgr.LoadImage(topPath, render.PlaneTop)
-	}
+	vp := camera.New()
+	imgMgr := render.NewImagePlaneManager()
 
 	ctx := &Context{
-		Project:     proj,
-		Camera:      &vp,
-		References:  refMgr,
-		HoveredFace: -1,
-		HoveredVert: -1,
+		Project:        proj,
+		Camera:         &vp,
+		ImagePlanes:    imgMgr,
+		HoveredFace:    -1,
+		HoveredVert:    -1,
+		ShowAxisUnits:  true,
+		AllowFaceHover: false,
 	}
 
 	if _, err := os.Stat(proj.MeshPath); err == nil {
@@ -145,7 +137,7 @@ func Launch(targetDir string, tool Tool) {
 			}
 		}
 
-		// Raycast BEFORE tool.Update so hover state is fresh for tools like Knife
+		// Raycasting
 		ctx.RayHit = false
 		ctx.HoveredFace = -1
 		if obj := ctx.ActiveObject(); obj != nil && allow {
@@ -165,7 +157,7 @@ func Launch(targetDir string, tool Tool) {
 
 		rl.BeginMode3D(vp.Camera)
 		render.DrawStudioGrid(32, 1.0, ctx.ShowAxisUnits)
-		ctx.References.Draw3D()
+		ctx.ImagePlanes.Draw3D()
 
 		viewDir := rl.Vector3Subtract(vp.Camera.Position, vp.Camera.Target)
 
@@ -184,8 +176,8 @@ func Launch(targetDir string, tool Tool) {
 						if len(f.Indices) < 3 {
 							continue
 						}
-						isHov := (ctx.RenderMode == RenderModeDefault) && sel && fi == ctx.HoveredFace
-						// Only tint entire object yellow in Object mode
+						// Face hover glow is strictly filtered by AllowFaceHover
+						isHov := ctx.AllowFaceHover && (ctx.RenderMode == RenderModeDefault) && sel && fi == ctx.HoveredFace
 						objSel := sel && ctx.RenderMode == RenderModeObject
 						col := render.StudioLighting(o.Material.Color, f.Normal, viewDir, isHov, objSel)
 						if ctx.RenderMode == RenderModeXRay {
@@ -196,7 +188,7 @@ func Launch(targetDir string, tool Tool) {
 							p1 := o.TransformPointWorld(m.Vertices[f.Indices[j]].Position, ctx.Objects)
 							p2 := o.TransformPointWorld(m.Vertices[f.Indices[j+1]].Position, ctx.Objects)
 							rl.DrawTriangle3D(p0, p1, p2, col)
-							rl.DrawTriangle3D(p0, p2, p1, col) // backface
+							rl.DrawTriangle3D(p0, p2, p1, col)
 						}
 					}
 				}
@@ -237,6 +229,10 @@ func Launch(targetDir string, tool Tool) {
 
 		tool.Draw3D(ctx)
 		rl.EndMode3D()
+
+		if ctx.ShowAxisUnits {
+			render.DrawAxisNumbers(vp.Camera, 32, 1.0)
+		}
 	})
 
 	be.Run(func() {
@@ -276,7 +272,7 @@ func Launch(targetDir string, tool Tool) {
 				imgui.TextDisabled(tool.Description())
 				imgui.Separator()
 
-				imgui.TextWrapped("Zen startup mode: Viewport panels are collapsed. Summon Outliner, Modifiers, Reference Manager, and Inspector anytime from the 'Window' top menu.")
+				imgui.TextWrapped("Zen startup mode: Viewport panels are collapsible. Summon Outliner, Modifiers, Image Planes, and Inspector anytime from the 'Window' top menu.")
 				imgui.Spacing()
 
 				imgui.Text("Specialized Keybindings & Modal Controls:")
@@ -286,11 +282,11 @@ func Launch(targetDir string, tool Tool) {
 				}
 
 				imgui.Spacing()
-				imgui.Text("Standard Viewport Controls & Blueprint Navigation:")
+				imgui.Text("Standard Viewport Controls & Navigation:")
 				imgui.Separator()
 				imgui.BulletText("Top-Right Gizmo : Hover & click colored axes to snap orthographic views")
 				imgui.BulletText("MMB / Shift+MMB : Orbit / Pan Camera")
-				imgui.BulletText("Alt + Z         : Toggle X-Ray Translucency for tracing reference sheets")
+				imgui.BulletText("Alt + Z         : Toggle X-Ray Translucency")
 				imgui.BulletText("Ctrl + Z / Y    : Universal Undo / Redo")
 				imgui.BulletText("Numpad 1 / 3 / 7: Front / Right / Top View (Auto-snaps Ortho)")
 			}

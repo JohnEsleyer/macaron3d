@@ -8,10 +8,10 @@ import (
 type SelectMode int
 
 const (
-	ModeObject SelectMode = iota
-	ModeVertex
-	ModeEdge
-	ModeFace
+	ModeObject SelectMode = iota // 0
+	ModeVertex                   // 1
+	ModeEdge                     // 2
+	ModeFace                     // 3
 )
 
 type ViewMode int
@@ -46,19 +46,32 @@ const (
 	AxisZ
 )
 
+type SnapType int
+
+const (
+	SnapNone SnapType = iota
+	SnapVertex
+	SnapEdgeMidpoint
+	SnapEdgePercent
+)
+
+type KnifePoint struct {
+	PosWorld rl.Vector3
+	FaceIdx  int
+	VertIdx  int
+}
+
 type EditTool struct {
 	Mode     SelectMode
 	ViewMode ViewMode
 
-	ShowTopBar     bool
-	ShowOutliner   bool
-	ShowInspector  bool
-	ShowModifiers  bool
-	ShowReferences bool
+	ShowTopBar      bool
+	ShowOutliner    bool
+	ShowInspector   bool
+	ShowModifiers   bool
+	ShowImagePlanes bool
 
 	OutlinerSearch string
-	ManualRefPath  string
-	ManualRefPlane int32
 
 	HoveredVert int
 	HoveredEdge int
@@ -86,13 +99,22 @@ type EditTool struct {
 	OriginalObjRot  map[int]rl.Vector3
 	OriginalObjScal map[int]rl.Vector3
 
-	KnifeVert1    int
-	KnifeVert2    int
-	LoopCutLines  [][2]rl.Vector3
+	// Continuous Multi-Cut & Laser Knife Tool State
+	KnifeChain        []KnifePoint
+	KnifeCurPos       rl.Vector3
+	KnifeSnapType     SnapType
+	KnifeSnapInfo     string
+	KnifeSnapPercent  float32
+	KnifeCutThrough   bool
+	KnifeAngleLocked  bool
+	KnifeIsLaserDrag  bool
+	KnifeLaserStart   rl.Vector2
+	KnifeLaserEnd     rl.Vector2
+	KnifeEdgeCrossings []rl.Vector3
+
+	LoopCutLines   [][2]rl.Vector3
 	PolyDrawPoints []rl.Vector3
 	PolyDrawPlaneY float32
-
-	ShowAxisUnits bool
 
 	BannerMsg   string
 	BannerTimer float32
