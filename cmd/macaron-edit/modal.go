@@ -9,12 +9,22 @@ import (
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
 
-func (t *EditTool) startModal(ctx *engine.Context, op ModalOp) {
+func (t *EditTool) startModal(ctx *engine.Context, op ModalOp) bool {
+	// Mutual exclusion: reject when another operation owns the engine lock.
+	// Duplicate->Grab chaining owns the previous op, so allow transitions
+	// out of OpGrab via ForceAcquire.
+	if t.ActiveOp != OpNone {
+		ctx.ForceAcquireOp(op.String())
+	} else if !ctx.TryAcquireOp(op.String()) {
+		t.showBanner("Busy: finish or cancel current operation first (Esc)")
+		return false
+	}
+
 	// Cancel any ongoing drag selection
 	t.IsDraggingBox = false
+	t.PotentialBoxSelect = false
 
 	t.ActiveOp = op
-	ctx.IsOperationBusy = true
 
 	t.ActiveAxis = AxisNone
 	t.InitialMouse = rl.GetMousePosition()
@@ -71,6 +81,7 @@ func (t *EditTool) startModal(ctx *engine.Context, op ModalOp) {
 	} else if obj != nil {
 		t.ModalCenter = obj.Position
 	}
+	return true
 }
 
 func (t *EditTool) updateModalTransform(ctx *engine.Context) {
@@ -294,15 +305,28 @@ func (t *EditTool) updateModalTransform(ctx *engine.Context) {
 	}
 }
 
+// endModalLocked releases the engine lock, swallows the confirming click
+// so it cannot leak into box selection, and resets drag state.
+func (t *EditTool) endModalLocked(ctx *engine.Context, cancelled bool) {
+	t.ActiveOp = OpNone
+	if cancelled {
+		ctx.CancelOp()
+	} else {
+		ctx.ReleaseOp()
+	}
+	// Swallow leftover press/release: box selection must ignore it.
+	ctx.ConsumeMouseClick()
+	t.IsDraggingBox = false
+	t.PotentialBoxSelect = false
+}
+
 func (t *EditTool) applyModal(ctx *engine.Context) {
 	if obj := ctx.ActiveObject(); obj != nil {
 		obj.IsDirty = true
 	}
 	ctx.History.Save(ctx.Objects, ctx.SelID)
 
-	t.ActiveOp = OpNone
-	ctx.IsOperationBusy = false
-	t.IsDraggingBox = false
+	t.endModalLocked(ctx, false)
 
 	t.ActiveAxis = AxisNone
 	t.OriginalVerts = nil
@@ -339,9 +363,7 @@ func (t *EditTool) cancelModal(ctx *engine.Context) {
 		obj.IsDirty = true
 	}
 
-	t.ActiveOp = OpNone
-	ctx.IsOperationBusy = false
-	t.IsDraggingBox = false
+	t.endModalLocked(ctx, true)
 
 	t.ActiveAxis = AxisNone
 	t.OriginalVerts = nil

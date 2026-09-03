@@ -54,6 +54,7 @@ func Launch(targetDir string, tool Tool) {
 		HoveredVert:    -1,
 		ShowAxisUnits:  true,
 		AllowFaceHover: false,
+		Textures:       NewTextureManager(),
 	}
 
 	if _, err := os.Stat(proj.MeshPath); err == nil {
@@ -73,6 +74,9 @@ func Launch(targetDir string, tool Tool) {
 	if len(ctx.Objects) == 0 {
 		ctx.AddObject("Cube", mesh.Cube(2))
 	}
+	// Resolve manifest material assignments (textures painted in any
+	// tool) onto the loaded objects via the shared texture cache.
+	ctx.ApplyProjectMaterials()
 
 	ctx.History.Save(ctx.Objects, ctx.SelID)
 	_ = tool.Init(ctx)
@@ -82,13 +86,20 @@ func Launch(targetDir string, tool Tool) {
 		if ctx.StatusTimer > 0 {
 			ctx.StatusTimer -= dt
 		}
+		// Age modal-finishing cooldown and clear per-frame flags.
+		ctx.BeginFrame()
+
 		allow := !imgui.CurrentIO().WantCaptureMouse() && !imgui.CurrentIO().WantCaptureKeyboard()
 		vp.HandleInput(allow)
 
+		// Central system-shortcut interception: consume Undo/Redo chords
+		// BEFORE tools see them so bare-key actions (Z wireframe toggle)
+		// can never fire on the same frame.
 		if allow {
-			ctrl := rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl)
-			shift := rl.IsKeyDown(rl.KeyLeftShift) || rl.IsKeyDown(rl.KeyRightShift)
+			ctrl := ctx.CtrlDown()
+			shift := ctx.ShiftDown()
 			if ctrl && rl.IsKeyPressed(rl.KeyZ) {
+				ctx.ConsumeShortcut()
 				if shift {
 					if state, ok := ctx.History.Redo(); ok {
 						ctx.Objects = state.Objects
@@ -103,6 +114,7 @@ func Launch(targetDir string, tool Tool) {
 					}
 				}
 			} else if ctrl && rl.IsKeyPressed(rl.KeyY) {
+				ctx.ConsumeShortcut()
 				if state, ok := ctx.History.Redo(); ok {
 					ctx.Objects = state.Objects
 					ctx.SelID = state.SelID
@@ -148,7 +160,21 @@ func Launch(targetDir string, tool Tool) {
 			}
 		}
 
-		tool.Update(ctx, dt)
+		// Drive exclusive engine-level Operation if one owns the frame.
+		// TryAcquireOp-based tools (e.g. macaron-edit) manage their own
+		// update path via ctx.IsIdle(), so only CurrentOp holders run here.
+		if ctx.CurrentOp != nil && ctx.OpState == StateModalActive {
+			done, applied := ctx.CurrentOp.Update(ctx, dt)
+			if done {
+				if applied {
+					ctx.ApplyActiveOp()
+				} else {
+					ctx.CancelActiveOp()
+				}
+			}
+		} else {
+			tool.Update(ctx, dt)
+		}
 
 		rl.BeginMode3D(vp.Camera)
 		render.DrawStudioGrid(32, 1.0, ctx.ShowAxisUnits)
@@ -165,73 +191,30 @@ func Launch(targetDir string, tool Tool) {
 				m := o.GetActiveMesh()
 				sel := o.ID == ctx.SelID
 
-				// 1. Double-Sided Textured Plane rendering (Image Planes as Mesh Objects)
-				if o.Material.HasTexture && o.Material.Texture.ID > 0 {
-					alpha := uint8(255)
-					if o.Material.Opacity > 0 {
-						alpha = uint8(o.Material.Opacity * 255.0)
-					}
-					tint := rl.NewColor(255, 255, 255, alpha)
-
-					rl.PushMatrix()
-					rl.Translatef(o.Position.X, o.Position.Y, o.Position.Z)
-					rl.Rotatef(o.Rotation.Y, 0, 1, 0)
-					rl.Rotatef(o.Rotation.X, 1, 0, 0)
-					rl.Rotatef(o.Rotation.Z, 0, 0, 1)
-
-					// Calculate scaled width/height from vertices
-					bb := m.GetBoundingBox()
-					w := (bb.Max.X - bb.Min.X) * o.Scale.X
-					h := (bb.Max.Y - bb.Min.Y) * o.Scale.Y
-					if w <= 0 {
-						w = 4.0 * o.Scale.X
-					}
-					if h <= 0 {
-						h = 4.0 * o.Scale.Y
-					}
-					hw := w * 0.5
-					hh := h * 0.5
-
-					rl.DrawTexturePro(
-						o.Material.Texture,
-						rl.NewRectangle(0, 0, float32(o.Material.Texture.Width), float32(o.Material.Texture.Height)),
-						rl.NewRectangle(-hw, -hh, w, h),
-						rl.Vector2{},
-						0,
-						tint,
-					)
-
-					// Selection border around textured plane
-					if sel {
-						borderCol := rl.NewColor(255, 215, 0, 240)
-						rl.DrawLine3D(rl.Vector3{X: -hw, Y: -hh}, rl.Vector3{X: hw, Y: -hh}, borderCol)
-						rl.DrawLine3D(rl.Vector3{X: hw, Y: -hh}, rl.Vector3{X: hw, Y: hh}, borderCol)
-						rl.DrawLine3D(rl.Vector3{X: hw, Y: hh}, rl.Vector3{X: -hw, Y: hh}, borderCol)
-						rl.DrawLine3D(rl.Vector3{X: -hw, Y: hh}, rl.Vector3{X: -hw, Y: -hh}, borderCol)
-					}
-					rl.PopMatrix()
-					continue
-				}
-
-				// 2. Standard Shaded Mesh rendering
+				// Unified shaded pass: solid, textured, and image-plane objects
+				// all render as UV-mapped geometry (see render.DrawObjectMesh),
+				// so textures follow every transform, modifier, and edit op.
+				// The old DrawTexturePro bypass is gone: it ignored G/R/S on
+				// the mesh and rendered images upside-down.
 				if ctx.RenderMode == RenderModeDefault || ctx.RenderMode == RenderModeObject || ctx.RenderMode == RenderModeXRay {
-					for fi, f := range m.Faces {
-						if len(f.Indices) < 3 {
-							continue
-						}
-						isHov := ctx.AllowFaceHover && (ctx.RenderMode == RenderModeDefault) && sel && fi == ctx.HoveredFace
-						objSel := sel && ctx.RenderMode == RenderModeObject
-						col := render.StudioLighting(o.Material.Color, f.Normal, viewDir, isHov, objSel)
-						if ctx.RenderMode == RenderModeXRay {
-							col.A = 100
-						}
-						p0 := o.TransformPointWorld(m.Vertices[f.Indices[0]].Position, ctx.Objects)
-						for j := 1; j < len(f.Indices)-1; j++ {
-							p1 := o.TransformPointWorld(m.Vertices[f.Indices[j]].Position, ctx.Objects)
-							p2 := o.TransformPointWorld(m.Vertices[f.Indices[j+1]].Position, ctx.Objects)
-							rl.DrawTriangle3D(p0, p1, p2, col)
-							rl.DrawTriangle3D(p0, p2, p1, col)
-						}
+					isHov := ctx.AllowFaceHover && (ctx.RenderMode == RenderModeDefault) && sel
+					opts := render.MeshDrawOptions{
+						AllowHover: isHov,
+						Selected:   sel && ctx.RenderMode == RenderModeObject,
+					}
+					if isHov {
+						opts.HoveredFace = ctx.HoveredFace
+					} else {
+						opts.HoveredFace = -1
+					}
+					if ctx.RenderMode == RenderModeXRay {
+						opts.AlphaOverride = 100
+					}
+					render.DrawObjectMesh(o, m, viewDir, ctx.Objects, opts)
+					// Bounding-box selection indicator for textured objects,
+					// where per-edge highlights would fight the texture.
+					if sel && o.Material.HasTexture {
+						render.DrawSelectionBox(o, m, ctx.Objects, rl.NewColor(255, 215, 0, 240))
 					}
 				}
 
@@ -270,6 +253,9 @@ func Launch(targetDir string, tool Tool) {
 		}
 
 		tool.Draw3D(ctx)
+		if ctx.CurrentOp != nil {
+			ctx.CurrentOp.Draw3D(ctx)
+		}
 		rl.EndMode3D()
 
 		if ctx.ShowAxisUnits {

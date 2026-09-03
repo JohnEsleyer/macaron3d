@@ -26,6 +26,16 @@ type Edge struct {
 	Selected bool
 }
 
+// GetUV returns the face-corner UV for corner i, falling back to the
+// vertex UV (or the explicit fallback) when the face stores no UVs.
+// Face.UVs is indexed by corner (parallel to Indices), not by vertex id.
+func (f *Face) GetUV(i int, fallback rl.Vector2) rl.Vector2 {
+	if i >= 0 && i < len(f.UVs) {
+		return f.UVs[i]
+	}
+	return fallback
+}
+
 type Data struct {
 	Vertices []Vertex
 	Faces    []Face

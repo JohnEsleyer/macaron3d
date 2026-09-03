@@ -6,22 +6,35 @@ import (
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
 
-// TexturedPlane creates a 3D rectangular plane mesh with 0..1 UV coordinates
+// TexturedPlane creates a 3D rectangular plane mesh with 0..1 UV coordinates.
+// Counter-clockwise quad facing +Z (Front view). UV mapping matches the
+// OpenGL convention (V=0 at image top): +Y (mesh top) -> V=0, -Y -> V=1,
+// so summoned images render right-side up via the UV-mapped renderer.
 func TexturedPlane(width, height float32) Data {
 	hw := width * 0.5
 	hh := height * 0.5
 	verts := []Vertex{
+		// 0: Bottom-Left
 		{Position: rl.Vector3{X: -hw, Y: -hh, Z: 0}, Normal: rl.Vector3{Z: 1}, UV: rl.Vector2{X: 0, Y: 1}},
+		// 1: Bottom-Right
 		{Position: rl.Vector3{X: hw, Y: -hh, Z: 0}, Normal: rl.Vector3{Z: 1}, UV: rl.Vector2{X: 1, Y: 1}},
+		// 2: Top-Right
 		{Position: rl.Vector3{X: hw, Y: hh, Z: 0}, Normal: rl.Vector3{Z: 1}, UV: rl.Vector2{X: 1, Y: 0}},
+		// 3: Top-Left
 		{Position: rl.Vector3{X: -hw, Y: hh, Z: 0}, Normal: rl.Vector3{Z: 1}, UV: rl.Vector2{X: 0, Y: 0}},
 	}
-	quadUVs := []rl.Vector2{{X: 0, Y: 1}, {X: 1, Y: 1}, {X: 1, Y: 0}, {X: 0, Y: 0}}
+	quadUVs := []rl.Vector2{
+		{X: 0, Y: 1}, // Bottom-Left
+		{X: 1, Y: 1}, // Bottom-Right
+		{X: 1, Y: 0}, // Top-Right
+		{X: 0, Y: 0}, // Top-Left
+	}
 	faces := []Face{
 		{Indices: []int{0, 1, 2, 3}, UVs: quadUVs, Normal: rl.Vector3{Z: 1}},
 	}
 	m := Data{Vertices: verts, Faces: faces}
 	m.RebuildEdges()
+	m.RecalculateNormals()
 	return m
 }
 

@@ -6,11 +6,24 @@ import (
 	"path/filepath"
 )
 
+// MaterialEntry persists a per-object material assignment in macaron.json.
+// Texture is a project-relative path (e.g. "textures/front.png").
+// It is keyed by object name in Manifest.Materials so every tool that
+// opens the project resolves the same textures onto the same objects.
+type MaterialEntry struct {
+	Texture     string     `json:"texture,omitempty"`
+	Color       [4]float32 `json:"color,omitempty"`
+	Opacity     float32    `json:"opacity,omitempty"`
+	DoubleSided bool       `json:"double_sided,omitempty"`
+}
+
 type Manifest struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
 	Created string `json:"created"`
 	Mesh    string `json:"mesh"` // canonical geometry file, default mesh.obj
+	// Materials maps object name -> material assignment.
+	Materials map[string]MaterialEntry `json:"materials,omitempty"`
 }
 
 func DefaultManifest(name string) Manifest {

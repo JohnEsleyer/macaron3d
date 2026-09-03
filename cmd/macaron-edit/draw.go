@@ -96,7 +96,7 @@ func (t *EditTool) Draw3D(ctx *engine.Context) {
 	if t.Mode == ModeObject {
 		for id := range t.SelectedObjects {
 			for _, o := range ctx.Objects {
-				if o.ID == id && !o.Material.HasTexture {
+				if o.ID == id {
 					m := o.GetActiveMesh()
 					yellowFill := rl.NewColor(255, 215, 0, 110)
 					for _, f := range m.Faces {
@@ -124,7 +124,7 @@ func (t *EditTool) Draw3D(ctx *engine.Context) {
 		}
 		if t.HoveredObj != -1 && !t.SelectedObjects[t.HoveredObj] {
 			for _, o := range ctx.Objects {
-				if o.ID == t.HoveredObj && !o.Material.HasTexture {
+				if o.ID == t.HoveredObj {
 					m := o.GetActiveMesh()
 					hovFill := rl.NewColor(255, 255, 255, 45)
 					for _, f := range m.Faces {
@@ -153,7 +153,7 @@ func (t *EditTool) Draw3D(ctx *engine.Context) {
 	}
 
 	obj := ctx.ActiveObject()
-	if obj == nil || obj.Material.HasTexture {
+	if obj == nil {
 		return
 	}
 
@@ -311,21 +311,33 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 			}
 
 			if imgui.Button("Draw Face (Poly)") {
-				t.ActiveOp = OpPolyDraw
-				t.PolyDrawPoints = nil
-				t.showBanner("PolyDraw: Click points -> press [Space] to complete, [Backspace]=Undo")
+				if t.ActiveOp == OpNone && ctx.TryAcquireOp(OpPolyDraw.String()) {
+					t.ActiveOp = OpPolyDraw
+					t.PolyDrawPoints = nil
+					t.showBanner("PolyDraw: Click points -> press [Space] to complete, [Backspace]=Undo")
+				} else {
+					t.showBanner("Busy: finish or cancel current operation first (Esc)")
+				}
 			}
 			imgui.SameLine()
 			if imgui.Button("Knife [K]") {
-				t.ActiveOp = OpKnife
-				t.KnifeChain = nil
-				t.KnifeIsLaserDrag = false
-				t.showBanner("Knife: Click chain points (or Drag to Laser Slice) | [Space]=Commit")
+				if t.ActiveOp == OpNone && ctx.TryAcquireOp(OpKnife.String()) {
+					t.ActiveOp = OpKnife
+					t.KnifeChain = nil
+					t.KnifeIsLaserDrag = false
+					t.showBanner("Knife: Click chain points (or Drag to Laser Slice) | [Space]=Commit")
+				} else {
+					t.showBanner("Busy: finish or cancel current operation first (Esc)")
+				}
 			}
 			imgui.SameLine()
 			if imgui.Button("Loop Cut [Ctrl+R]") {
-				t.ActiveOp = OpLoopCut
-				t.showBanner("Loop Cut: Hover edge ring & Click to apply")
+				if t.ActiveOp == OpNone && ctx.TryAcquireOp(OpLoopCut.String()) {
+					t.ActiveOp = OpLoopCut
+					t.showBanner("Loop Cut: Hover edge ring & Click to apply")
+				} else {
+					t.showBanner("Busy: finish or cancel current operation first (Esc)")
+				}
 			}
 		}
 		imgui.End()
@@ -406,7 +418,7 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 		imgui.SetNextWindowSizeV(imgui.NewVec2(310, 240), imgui.CondFirstUseEver)
 		if imgui.BeginV("Modifiers", &t.ShowModifiers, imgui.WindowFlagsNone) {
 			obj := ctx.ActiveObject()
-			if obj != nil && !obj.Material.HasTexture {
+			if obj != nil {
 				if imgui.BeginComboV("Add Modifier", "+ Add Modifier...", 0) {
 					if imgui.SelectableBoolV("Mirror", false, 0, imgui.NewVec2(0, 0)) {
 						t.addModifierToActive(ctx, modifier.NewMirrorModifier())
@@ -463,7 +475,7 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 					t.showBanner("Removed modifier")
 				}
 			} else {
-				imgui.TextDisabled("Select a standard mesh object")
+				imgui.TextDisabled("No active object selected")
 			}
 		}
 		imgui.End()
@@ -486,11 +498,13 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 					imgui.BulletText(filename)
 					imgui.SameLine()
 					if imgui.SmallButton(fmt.Sprintf("+ Summon Plane##%s", filename)) {
-						fullPath := filepath.Join(ctx.Project.Root, "textures", filename)
-						tex := rl.LoadTexture(fullPath)
-						if tex.ID > 0 {
+						relPath := filepath.Join("textures", filename)
+						if tex, ok := ctx.Textures.Get(ctx.Project.Root, relPath); ok {
+							fullPath := filepath.Join(ctx.Project.Root, relPath)
 							ctx.AddTexturedPlane(filename, tex, fullPath, rl.Vector3{Y: 1.5})
 							t.showBanner("Created 3D Image Plane: " + filename)
+						} else {
+							t.showBanner("Could not load texture: " + filename)
 						}
 					}
 				}
@@ -546,13 +560,37 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 				if imgui.DragFloat3("Scale", &scal) {
 					o.Scale = rl.Vector3{X: scal[0], Y: scal[1], Z: scal[2]}
 				}
-				if !o.Material.HasTexture {
-					col := o.Material.Color
-					if imgui.ColorEdit4("Color", &col) {
-						o.Material.Color = col
-					}
-				} else {
+				col := o.Material.Color
+				if imgui.ColorEdit4("Color", &col) {
+					o.Material.Color = col
+				}
+				if o.Material.HasTexture {
 					imgui.SliderFloat("Opacity", &o.Material.Opacity, 0.05, 1.0)
+					imgui.TextDisabled(fmt.Sprintf("Texture: %s", o.Material.TexturePath))
+					if imgui.Button("Remove Texture") {
+						o.Material.HasTexture = false
+						o.Material.TexturePath = ""
+						o.Material.Texture = rl.Texture2D{}
+					}
+				} else if imgui.BeginComboV("Assign Texture", "(none)", 0) {
+					for _, filename := range render.ScanAvailableTextures(ctx.Project.Root) {
+						if imgui.SelectableBoolV(filename, false, 0, imgui.NewVec2(0, 0)) {
+							relPath := filepath.Join("textures", filename)
+							if tex, ok := ctx.Textures.Get(ctx.Project.Root, relPath); ok {
+								o.Material.Texture = tex
+								o.Material.HasTexture = true
+								o.Material.TexturePath = relPath
+								ctx.SyncMaterialsToManifest()
+								t.showBanner("Assigned texture: " + filename)
+							} else {
+								t.showBanner("Could not load texture: " + filename)
+							}
+						}
+					}
+					imgui.EndCombo()
+				}
+				if imgui.Checkbox("Double-Sided", &o.Material.DoubleSided) {
+					o.IsDirty = true
 				}
 			} else {
 				imgui.TextDisabled("No active object selected")

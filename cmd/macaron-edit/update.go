@@ -89,14 +89,13 @@ func (t *EditTool) getPolyDrawRayIntersection(ctx *engine.Context, mousePos rl.V
 func (t *EditTool) completePolyDraw(ctx *engine.Context) {
 	if len(t.PolyDrawPoints) < 3 {
 		t.PolyDrawPoints = nil
-		t.ActiveOp = OpNone
-		ctx.IsOperationBusy = false
+		t.endModalLocked(ctx, true)
 		t.showBanner("PolyDraw cancelled (needs at least 3 points)")
 		return
 	}
 
 	obj := ctx.ActiveObject()
-	if obj == nil || obj.Material.HasTexture {
+	if obj == nil {
 		ctx.AddObject("PolyMesh", mesh.Data{})
 		obj = ctx.ActiveObject()
 	}
@@ -130,8 +129,7 @@ func (t *EditTool) completePolyDraw(ctx *engine.Context) {
 	ctx.History.Save(ctx.Objects, ctx.SelID)
 	t.showBanner("Created polygon face mesh!")
 	t.PolyDrawPoints = nil
-	t.ActiveOp = OpNone
-	ctx.IsOperationBusy = false
+	t.endModalLocked(ctx, false)
 }
 
 func (t *EditTool) computeKnifeCursorAndSnaps(ctx *engine.Context, mousePos rl.Vector2) (rl.Vector3, int, int) {
@@ -243,8 +241,7 @@ func (t *EditTool) commitKnifeChain(ctx *engine.Context) {
 	obj := ctx.ActiveObject()
 	if obj == nil || len(t.KnifeChain) < 2 {
 		t.KnifeChain = nil
-		t.ActiveOp = OpNone
-		ctx.IsOperationBusy = false
+		t.endModalLocked(ctx, true)
 		t.showBanner("Knife: Cut cancelled (requires at least 2 points)")
 		return
 	}
@@ -284,15 +281,13 @@ func (t *EditTool) commitKnifeChain(ctx *engine.Context) {
 
 	t.showBanner(fmt.Sprintf("Knife: Committed %d cuts successfully!", cutsMade))
 	t.KnifeChain = nil
-	t.ActiveOp = OpNone
-	ctx.IsOperationBusy = false
+	t.endModalLocked(ctx, false)
 }
 
 func (t *EditTool) executeLaserSlice(ctx *engine.Context) {
 	obj := ctx.ActiveObject()
 	if obj == nil {
-		t.ActiveOp = OpNone
-		ctx.IsOperationBusy = false
+		t.endModalLocked(ctx, true)
 		return
 	}
 
@@ -324,9 +319,8 @@ func (t *EditTool) executeLaserSlice(ctx *engine.Context) {
 	}
 
 	t.KnifeChain = nil
-	t.ActiveOp = OpNone
 	t.KnifeIsLaserDrag = false
-	ctx.IsOperationBusy = false
+	t.endModalLocked(ctx, false)
 }
 
 func (t *EditTool) Update(ctx *engine.Context, dt float32) {
@@ -360,8 +354,8 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 	t.HoveredFace = -1
 	t.HoveredObj = -1
 
-	// Hover detection: only when no modal op is running
-	if allowUI && t.ActiveOp == OpNone {
+	// Hover detection: only when fully idle (no modal op running)
+	if allowUI && t.ActiveOp == OpNone && ctx.IsIdle() {
 		mousePos := rl.GetMousePosition()
 
 		if t.Mode == ModeObject || t.ViewMode == ViewObject {
@@ -420,23 +414,27 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 	ctrl := rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl)
 	alt := rl.IsKeyDown(rl.KeyLeftAlt) || rl.IsKeyDown(rl.KeyRightAlt)
 
-	// Explicit: Z without Ctrl/Alt = Wireframe toggle; Alt+Z = X-Ray toggle
-	// Ctrl+Z is handled by engine.go for Undo and must NOT toggle wireframe
-	if allowUI && alt && !ctrl && rl.IsKeyPressed(rl.KeyZ) {
-		if t.ViewMode == ViewXRay {
-			t.ViewMode = ViewEdit
-			t.showBanner("Shading: Solid Edit View")
-		} else {
-			t.ViewMode = ViewXRay
-			t.showBanner("Shading: X-Ray View")
-		}
-	} else if allowUI && !ctrl && !alt && rl.IsKeyPressed(rl.KeyZ) {
-		if t.ViewMode == ViewWireframe {
-			t.ViewMode = ViewEdit
-			t.showBanner("Shading: Solid Edit View")
-		} else {
-			t.ViewMode = ViewWireframe
-			t.showBanner("Shading: Wireframe View")
+	// Shading toggles. The engine consumes Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y
+	// for Undo/Redo before tools run; skip bare-key handling that frame so
+	// Ctrl+Z can never also toggle wireframe. Bare Z requires NO modifiers
+	// (Ctrl, Alt, Shift) via ctx.IsKeyTriggered.
+	if allowUI && !ctx.WasShortcutConsumed() {
+		if alt && !ctrl && rl.IsKeyPressed(rl.KeyZ) {
+			if t.ViewMode == ViewXRay {
+				t.ViewMode = ViewEdit
+				t.showBanner("Shading: Solid Edit View")
+			} else {
+				t.ViewMode = ViewXRay
+				t.showBanner("Shading: X-Ray View")
+			}
+		} else if ctx.IsKeyTriggered(rl.KeyZ) {
+			if t.ViewMode == ViewWireframe {
+				t.ViewMode = ViewEdit
+				t.showBanner("Shading: Solid Edit View")
+			} else {
+				t.ViewMode = ViewWireframe
+				t.showBanner("Shading: Wireframe View")
+			}
 		}
 	}
 
@@ -445,12 +443,14 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 	// ----------------------------------------------------
 	if t.ActiveOp == OpPolyDraw {
 		t.IsDraggingBox = false
-		ctx.IsOperationBusy = true
+		t.PotentialBoxSelect = false
+		if ctx.IsIdle() {
+			ctx.ForceAcquireOp(OpPolyDraw.String())
+		}
 
 		if rl.IsMouseButtonPressed(rl.MouseButtonRight) || rl.IsKeyPressed(rl.KeyEscape) {
-			t.ActiveOp = OpNone
-			ctx.IsOperationBusy = false
 			t.PolyDrawPoints = nil
+			t.endModalLocked(ctx, true)
 			t.showBanner("Cancelled PolyDraw")
 			return
 		}
@@ -480,18 +480,20 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 	// ----------------------------------------------------
 	if t.ActiveOp == OpKnife {
 		t.IsDraggingBox = false
-		ctx.IsOperationBusy = true
+		t.PotentialBoxSelect = false
+		if ctx.IsIdle() {
+			ctx.ForceAcquireOp(OpKnife.String())
+		}
 
 		if rl.IsMouseButtonPressed(rl.MouseButtonRight) || rl.IsKeyPressed(rl.KeyEscape) {
-			t.ActiveOp = OpNone
-			ctx.IsOperationBusy = false
 			t.KnifeChain = nil
 			t.KnifeIsLaserDrag = false
+			t.endModalLocked(ctx, true)
 			t.showBanner("Knife tool cancelled")
 			return
 		}
 
-		if rl.IsKeyPressed(rl.KeyC) {
+		if ctx.IsKeyTriggered(rl.KeyC) {
 			t.Knife.CutThrough = !t.Knife.CutThrough
 			if t.Knife.CutThrough {
 				t.showBanner("Knife: Cut-Through ON (Front + Back)")
@@ -543,12 +545,14 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 	// ----------------------------------------------------
 	if t.ActiveOp == OpLoopCut {
 		t.IsDraggingBox = false
-		ctx.IsOperationBusy = true
+		t.PotentialBoxSelect = false
+		if ctx.IsIdle() {
+			ctx.ForceAcquireOp(OpLoopCut.String())
+		}
 
 		if rl.IsMouseButtonPressed(rl.MouseButtonRight) || rl.IsKeyPressed(rl.KeyEscape) {
-			t.ActiveOp = OpNone
-			ctx.IsOperationBusy = false
 			t.LoopCutLines = nil
+			t.endModalLocked(ctx, true)
 			t.showBanner("Loop Cut cancelled")
 			return
 		}
@@ -566,8 +570,8 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 						ctx.History.Save(ctx.Objects, ctx.SelID)
 						t.showBanner("Loop cut applied across face ring")
 					}
-					t.ActiveOp = OpNone
-					ctx.IsOperationBusy = false
+					t.LoopCutLines = nil
+					t.endModalLocked(ctx, false)
 					return
 				}
 				t.LoopCutLines = [][2]rl.Vector3{{p1, p2}}
@@ -582,7 +586,10 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 	if t.ActiveOp != OpNone {
 		// Disable box selection while transforming
 		t.IsDraggingBox = false
-		ctx.IsOperationBusy = true
+		t.PotentialBoxSelect = false
+		if ctx.IsIdle() {
+			ctx.ForceAcquireOp(t.ActiveOp.String())
+		}
 
 		wrapOff := t.handleMouseWrapping()
 		t.AccumDelta = rl.Vector2Add(t.AccumDelta, wrapOff)
@@ -612,41 +619,55 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 		return
 	}
 
-	// Mode switching (only when fully idle)
-	if rl.IsKeyPressed(rl.KeyOne) && !ctrl && !alt {
-		t.SetSelectionMode(ModeObject)
-		t.showBanner("Mode: Object Mode [1]")
-	} else if rl.IsKeyPressed(rl.KeyTwo) && !ctrl && !alt {
-		t.SetSelectionMode(ModeVertex)
-		t.showBanner("Mode: Vertex Mode [2]")
-	} else if rl.IsKeyPressed(rl.KeyThree) && !ctrl && !alt {
-		t.SetSelectionMode(ModeEdge)
-		t.showBanner("Mode: Edge Mode [3]")
-	} else if rl.IsKeyPressed(rl.KeyFour) && !ctrl && !alt {
-		t.SetSelectionMode(ModeFace)
-		t.showBanner("Mode: Face Mode [4]")
+	// Mode switching (only when fully idle; bare keys only)
+	if !ctx.WasShortcutConsumed() {
+		if ctx.IsKeyTriggered(rl.KeyOne) {
+			t.SetSelectionMode(ModeObject)
+			t.showBanner("Mode: Object Mode [1]")
+		} else if ctx.IsKeyTriggered(rl.KeyTwo) {
+			t.SetSelectionMode(ModeVertex)
+			t.showBanner("Mode: Vertex Mode [2]")
+		} else if ctx.IsKeyTriggered(rl.KeyThree) {
+			t.SetSelectionMode(ModeEdge)
+			t.showBanner("Mode: Edge Mode [3]")
+		} else if ctx.IsKeyTriggered(rl.KeyFour) {
+			t.SetSelectionMode(ModeFace)
+			t.showBanner("Mode: Face Mode [4]")
+		}
 	}
 
 	// ----------------------------------------------------
 	// BOX SELECTION & CLICK PICKING (only when idle)
+	// Strict gating: box selection may only initiate while the engine
+	// is idle AND no modal consumed the mouse on this/previous frame.
+	// A PotentialBoxSelect flag tracks press->drag->release so the
+	// release of a modal-confirming click can never select.
 	// ----------------------------------------------------
 	mousePos := rl.GetMousePosition()
 	isAlt := rl.IsKeyDown(rl.KeyLeftAlt) || rl.IsKeyDown(rl.KeyRightAlt)
 
-	if rl.IsMouseButtonPressed(rl.MouseButtonLeft) && !isAlt && t.ActiveOp == OpNone {
-		t.DragStartPos = mousePos
-		t.DragCurrentPos = mousePos
-		t.IsDraggingBox = false
+	if ctx.IsIdle() && !ctx.WasMouseConsumedThisFrame() {
+		if rl.IsMouseButtonPressed(rl.MouseButtonLeft) && !isAlt && t.ActiveOp == OpNone {
+			t.DragStartPos = mousePos
+			t.DragCurrentPos = mousePos
+			t.IsDraggingBox = false
+			t.PotentialBoxSelect = true
+		}
 	}
 
-	if rl.IsMouseButtonDown(rl.MouseButtonLeft) && !isAlt && t.ActiveOp == OpNone {
+	if t.PotentialBoxSelect && rl.IsMouseButtonDown(rl.MouseButtonLeft) {
 		t.DragCurrentPos = mousePos
 		if rl.Vector2Distance(t.DragStartPos, t.DragCurrentPos) > 6.0 {
 			t.IsDraggingBox = true
 		}
 	}
 
-	if rl.IsMouseButtonReleased(rl.MouseButtonLeft) && !isAlt && t.ActiveOp == OpNone {
+	if rl.IsMouseButtonReleased(rl.MouseButtonLeft) {
+		// Swallow the release of any modal-confirming/cancelling click.
+		if ctx.WasMouseConsumedThisFrame() || !ctx.IsIdle() || !t.PotentialBoxSelect {
+			t.IsDraggingBox = false
+			t.PotentialBoxSelect = false
+		} else if !isAlt && t.ActiveOp == OpNone {
 		shift := rl.IsKeyDown(rl.KeyLeftShift) || rl.IsKeyDown(rl.KeyRightShift)
 		if t.IsDraggingBox {
 			t.executeBoxSelection(ctx, shift)
@@ -723,53 +744,68 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 					}
 				}
 			}
+			t.IsDraggingBox = false
+			t.PotentialBoxSelect = false
 		}
 	}
 
+	}
 	// ----------------------------------------------------
-	// NEW OPERATION GATEWAY (strictly idle only)
+	// NEW OPERATION GATEWAY (strictly idle only + mutual exclusion)
+	// The engine lock guarantees no two ops run concurrently: every
+	// entry path goes through ctx.TryAcquireOp / startModal, which
+	// reject while another op (Knife, PolyDraw, modal, ...) is active.
 	// ----------------------------------------------------
-	if t.ActiveOp == OpNone && !t.IsDraggingBox {
-		if rl.IsKeyPressed(rl.KeyG) && !ctrl && !alt {
+	if t.ActiveOp == OpNone && !t.IsDraggingBox && ctx.IsIdle() && !ctx.WasMouseConsumedThisFrame() {
+		if ctx.IsKeyTriggered(rl.KeyG) {
 			if t.hasSelection(ctx) {
-				t.startModal(ctx, OpGrab)
-				t.showBanner("Grab: [1]=X [2]=Y [3]=Z axis. Shift=Fine, Ctrl=Snap")
+				if t.startModal(ctx, OpGrab) {
+					t.showBanner("Grab: [1]=X [2]=Y [3]=Z axis. Shift=Fine, Ctrl=Snap")
+				}
 			}
 		}
-		if rl.IsKeyPressed(rl.KeyR) && !ctrl && !alt {
+		if ctx.IsKeyTriggered(rl.KeyR) {
 			if t.hasSelection(ctx) {
-				t.startModal(ctx, OpRotate)
-				t.showBanner("Rotate: [1]=X [2]=Y [3]=Z axis. Shift=Fine, Ctrl=Snap")
+				if t.startModal(ctx, OpRotate) {
+					t.showBanner("Rotate: [1]=X [2]=Y [3]=Z axis. Shift=Fine, Ctrl=Snap")
+				}
 			}
 		}
-		if rl.IsKeyPressed(rl.KeyS) && !ctrl && !alt {
+		if ctx.IsKeyTriggered(rl.KeyS) {
 			if t.hasSelection(ctx) {
-				t.startModal(ctx, OpScale)
-				t.showBanner("Scale: [1]=X [2]=Y [3]=Z axis. Shift=Fine, Ctrl=Snap")
+				if t.startModal(ctx, OpScale) {
+					t.showBanner("Scale: [1]=X [2]=Y [3]=Z axis. Shift=Fine, Ctrl=Snap")
+				}
 			}
 		}
-		if rl.IsKeyPressed(rl.KeyD) && !ctrl && !alt {
+		if ctx.IsKeyTriggered(rl.KeyD) {
 			t.duplicateSelection(ctx)
 		}
 		if ctrl && rl.IsKeyPressed(rl.KeyR) {
-			t.ActiveOp = OpLoopCut
-			ctx.IsOperationBusy = true
-			t.showBanner("Loop Cut Mode: Hover edge ring & Click to apply")
+			if ctx.TryAcquireOp(OpLoopCut.String()) {
+				t.ActiveOp = OpLoopCut
+				t.showBanner("Loop Cut Mode: Hover edge ring & Click to apply")
+			} else {
+				t.showBanner("Busy: finish or cancel current operation first (Esc)")
+			}
 		}
-		if rl.IsKeyPressed(rl.KeyK) && !ctrl && !alt {
-			t.ActiveOp = OpKnife
-			ctx.IsOperationBusy = true
-			t.KnifeChain = nil
-			t.KnifeIsLaserDrag = false
-			t.showBanner("Knife Mode: Click chain points (or Drag to Laser Slice) | [Space]=Commit")
+		if ctx.IsKeyTriggered(rl.KeyK) {
+			if ctx.TryAcquireOp(OpKnife.String()) {
+				t.ActiveOp = OpKnife
+				t.KnifeChain = nil
+				t.KnifeIsLaserDrag = false
+				t.showBanner("Knife Mode: Click chain points (or Drag to Laser Slice) | [Space]=Commit")
+			} else {
+				t.showBanner("Busy: finish or cancel current operation first (Esc)")
+			}
 		}
 		if ctrl && rl.IsKeyPressed(rl.KeyJ) {
 			t.joinSelectedObjects(ctx)
 		}
-		if rl.IsKeyPressed(rl.KeyP) && !ctrl && !alt {
+		if ctx.IsKeyTriggered(rl.KeyP) {
 			t.separateSelection(ctx)
 		}
-		if rl.IsKeyPressed(rl.KeyE) && !ctrl && !alt && t.Mode == ModeFace && len(t.SelectedFaces) > 0 && obj != nil {
+		if ctx.IsKeyTriggered(rl.KeyE) && t.Mode == ModeFace && len(t.SelectedFaces) > 0 && obj != nil {
 			newFaces := make(map[int]bool)
 			for fi := range t.SelectedFaces {
 				if nfi := obj.Mesh.ExtrudeFace(fi, 0.0); nfi != -1 {
@@ -778,10 +814,11 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 			}
 			t.SelectedFaces = newFaces
 			obj.IsDirty = true
-			t.startModal(ctx, OpExtrude)
-			t.showBanner("Extrude: Drag mouse. Shift=Fine, Ctrl=Snap")
+			if t.startModal(ctx, OpExtrude) {
+				t.showBanner("Extrude: Drag mouse. Shift=Fine, Ctrl=Snap")
+			}
 		}
-		if rl.IsKeyPressed(rl.KeyI) && !ctrl && !alt && t.Mode == ModeFace && len(t.SelectedFaces) > 0 && obj != nil {
+		if ctx.IsKeyTriggered(rl.KeyI) && t.Mode == ModeFace && len(t.SelectedFaces) > 0 && obj != nil {
 			newFaces := make(map[int]bool)
 			for fi := range t.SelectedFaces {
 				if nfi := obj.Mesh.InsetFace(fi, 0.0); nfi != -1 {
@@ -790,10 +827,11 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 			}
 			t.SelectedFaces = newFaces
 			obj.IsDirty = true
-			t.startModal(ctx, OpInset)
-			t.showBanner("Inset: Drag mouse. Shift=Fine, Ctrl=Snap")
+			if t.startModal(ctx, OpInset) {
+				t.showBanner("Inset: Drag mouse. Shift=Fine, Ctrl=Snap")
+			}
 		}
-		if (rl.IsKeyPressed(rl.KeyX) || rl.IsKeyPressed(rl.KeyDelete)) && !ctrl && !alt {
+		if (ctx.IsKeyTriggered(rl.KeyX) || ctx.IsKeyTriggered(rl.KeyDelete)) {
 			t.deleteSelection(ctx)
 		}
 	}

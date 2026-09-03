@@ -37,6 +37,29 @@ const (
 	OpPolyDraw
 )
 
+func (o ModalOp) String() string {
+	switch o {
+	case OpGrab:
+		return "Grab"
+	case OpRotate:
+		return "Rotate"
+	case OpScale:
+		return "Scale"
+	case OpExtrude:
+		return "Extrude"
+	case OpInset:
+		return "Inset"
+	case OpKnife:
+		return "Knife"
+	case OpLoopCut:
+		return "LoopCut"
+	case OpPolyDraw:
+		return "PolyDraw"
+	default:
+		return "None"
+	}
+}
+
 type AxisLock int
 
 const (
@@ -105,9 +128,10 @@ type EditTool struct {
 	SelectedEdges   map[int]bool
 	SelectedFaces   map[int]bool
 
-	IsDraggingBox  bool
-	DragStartPos   rl.Vector2
-	DragCurrentPos rl.Vector2
+	IsDraggingBox     bool
+	PotentialBoxSelect bool
+	DragStartPos      rl.Vector2
+	DragCurrentPos    rl.Vector2
 
 	ActiveOp        ModalOp
 	ActiveAxis      AxisLock

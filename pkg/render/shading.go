@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 
+	"macaron/pkg/mesh"
+
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
 
@@ -64,6 +66,108 @@ func StudioLighting(baseColor [4]float32, normal rl.Vector3, viewDir rl.Vector3,
 	}
 
 	return rl.NewColor(clampByte(r), clampByte(g), clampByte(b), 255)
+}
+
+// MeshDrawOptions controls the universal textured mesh pass.
+type MeshDrawOptions struct {
+	HoveredFace int  // face index to highlight, -1 for none
+	AllowHover  bool // whether hover highlight applies
+	Selected    bool // object-level selection tint (object mode)
+	// AlphaOverride replaces the computed alpha when > 0 (e.g. X-Ray).
+	AlphaOverride uint8
+}
+
+// DrawObjectMesh renders any mesh — solid, vertex-colored, textured, or
+// image plane — with studio lighting and UV mapping in a single pass.
+// It binds the material texture (when present) and emits UV-mapped
+// triangles via rlgl immediate mode, so textures ride on real geometry
+// and follow every transform (G/R/S), modifier, and edit op. Opacity <= 0
+// or > 1 is treated as fully opaque (legacy materials leave it at 0).
+func DrawObjectMesh(o *mesh.Object, m *mesh.Data, viewDir rl.Vector3, objects []mesh.Object, opts MeshDrawOptions) {
+	mat := o.Material
+	hasTex := mat.HasTexture && mat.Texture.ID > 0
+	if hasTex {
+		rl.SetTexture(mat.Texture.ID)
+	}
+
+	opacity := mat.Opacity
+	if opacity <= 0 || opacity > 1 {
+		opacity = 1
+	}
+
+	rl.Begin(rl.Triangles)
+	for fi, f := range m.Faces {
+		if len(f.Indices) < 3 {
+			continue
+		}
+		isHov := opts.AllowHover && fi == opts.HoveredFace
+		col := StudioLighting(mat.Color, f.Normal, viewDir, isHov, opts.Selected)
+		col.A = uint8(float32(col.A) * opacity)
+		if opts.AlphaOverride > 0 {
+			col.A = opts.AlphaOverride
+		}
+
+		p0 := o.TransformPointWorld(m.Vertices[f.Indices[0]].Position, objects)
+		uv0 := f.GetUV(0, m.Vertices[f.Indices[0]].UV)
+
+		// Fan triangulation for convex polygons (triangles, quads, n-gons).
+		for j := 1; j < len(f.Indices)-1; j++ {
+			p1 := o.TransformPointWorld(m.Vertices[f.Indices[j]].Position, objects)
+			p2 := o.TransformPointWorld(m.Vertices[f.Indices[j+1]].Position, objects)
+			uv1 := f.GetUV(j, m.Vertices[f.Indices[j]].UV)
+			uv2 := f.GetUV(j+1, m.Vertices[f.Indices[j+1]].UV)
+
+			emit := func(p rl.Vector3, uv rl.Vector2) {
+				rl.Color4ub(col.R, col.G, col.B, col.A)
+				rl.TexCoord2f(uv.X, uv.Y)
+				rl.Vertex3f(p.X, p.Y, p.Z)
+			}
+			emit(p0, uv0)
+			emit(p1, uv1)
+			emit(p2, uv2)
+
+			// Backface pass for double-sided materials (image planes).
+			if mat.DoubleSided {
+				emit(p0, uv0)
+				emit(p2, uv2)
+				emit(p1, uv1)
+			}
+		}
+	}
+	rl.End()
+
+	if hasTex {
+		rl.SetTexture(0)
+	}
+}
+
+// DrawSelectionBox draws a world-space bounding-box outline around an
+// object. Used as the selection indicator for textured objects (where
+// per-edge highlights would fight the texture) and image planes.
+func DrawSelectionBox(o *mesh.Object, m *mesh.Data, objects []mesh.Object, col rl.Color) {
+	bb := m.GetBoundingBox()
+	corners := [8]rl.Vector3{
+		{X: bb.Min.X, Y: bb.Min.Y, Z: bb.Min.Z},
+		{X: bb.Max.X, Y: bb.Min.Y, Z: bb.Min.Z},
+		{X: bb.Max.X, Y: bb.Max.Y, Z: bb.Min.Z},
+		{X: bb.Min.X, Y: bb.Max.Y, Z: bb.Min.Z},
+		{X: bb.Min.X, Y: bb.Min.Y, Z: bb.Max.Z},
+		{X: bb.Max.X, Y: bb.Min.Y, Z: bb.Max.Z},
+		{X: bb.Max.X, Y: bb.Max.Y, Z: bb.Max.Z},
+		{X: bb.Min.X, Y: bb.Max.Y, Z: bb.Max.Z},
+	}
+	var w [8]rl.Vector3
+	for i, c := range corners {
+		w[i] = o.TransformPointWorld(c, objects)
+	}
+	edges := [][2]int{
+		{0, 1}, {1, 2}, {2, 3}, {3, 0},
+		{4, 5}, {5, 6}, {6, 7}, {7, 4},
+		{0, 4}, {1, 5}, {2, 6}, {3, 7},
+	}
+	for _, e := range edges {
+		rl.DrawLine3D(w[e[0]], w[e[1]], col)
+	}
 }
 
 // DrawStudioGrid renders a clean viewport grid with X (Red) and Z (Blue) axes and unit ticks.

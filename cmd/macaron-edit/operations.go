@@ -1,44 +1,11 @@
 package main
 
 import (
-	"io"
-	"os"
-	"path/filepath"
-
 	"macaron/pkg/engine"
 	"macaron/pkg/mesh"
 
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
-
-func (t *EditTool) importImagePlaneFile(ctx *engine.Context, srcPath string) {
-	if _, err := os.Stat(srcPath); err != nil {
-		t.showBanner("File not found: " + srcPath)
-		return
-	}
-
-	texDir := filepath.Join(ctx.Project.Root, "textures")
-	_ = os.MkdirAll(texDir, 0755)
-	destPath := filepath.Join(texDir, filepath.Base(srcPath))
-
-	if srcPath != destPath {
-		in, err := os.Open(srcPath)
-		if err == nil {
-			defer in.Close()
-			out, err := os.Create(destPath)
-			if err == nil {
-				defer out.Close()
-				_, _ = io.Copy(out, in)
-			}
-		}
-	}
-
-	tex := rl.LoadTexture(destPath)
-	if tex.ID > 0 {
-		ctx.AddTexturedPlane(filepath.Base(destPath), tex, destPath, rl.Vector3{Y: 1.5})
-		t.showBanner("Imported 3D Image Plane: " + filepath.Base(destPath))
-	}
-}
 
 func (t *EditTool) duplicateSelection(ctx *engine.Context) {
 	if t.Mode == ModeObject || t.ViewMode == ViewObject {
@@ -134,33 +101,6 @@ func (t *EditTool) separateSelection(ctx *engine.Context) {
 		t.clearSubSelections()
 		ctx.History.Save(ctx.Objects, ctx.SelID)
 		t.showBanner("Separated faces into new object")
-	}
-}
-
-func (t *EditTool) dissolveSelection(ctx *engine.Context) {
-	obj := ctx.ActiveObject()
-	if obj == nil {
-		return
-	}
-	if t.Mode == ModeEdge && len(t.SelectedEdges) > 0 {
-		for ei := range t.SelectedEdges {
-			if obj.Mesh.DissolveEdge(ei) {
-				t.showBanner("Dissolved edge")
-			} else {
-				t.showBanner("Could not dissolve boundary edge")
-			}
-			break
-		}
-		t.SelectedEdges = make(map[int]bool)
-		ctx.History.Save(ctx.Objects, ctx.SelID)
-	} else if t.Mode == ModeVertex && len(t.SelectedVerts) > 0 {
-		for vi := range t.SelectedVerts {
-			obj.Mesh.DissolveOrDeleteVertex(vi)
-			t.showBanner("Dissolved vertex")
-			break
-		}
-		t.SelectedVerts = make(map[int]bool)
-		ctx.History.Save(ctx.Objects, ctx.SelID)
 	}
 }
 
