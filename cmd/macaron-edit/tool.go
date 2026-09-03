@@ -61,21 +61,29 @@ func (t *EditTool) Init(ctx *engine.Context) error {
 		ExtrudeDistance: 1.0,
 	}
 
+	// Default Loop Cut Configuration
+	t.LoopCut = LoopCutConfig{NumCuts: 1, Slide: 0}
+	t.ShowLoopCutPanel = false
+	t.HoveredLoopEdge = -1
+
 	t.HoveredVert = -1
 	t.HoveredEdge = -1
 	t.HoveredFace = -1
 	t.HoveredObj = -1
 
+	// Start with nothing selected.
+	ctx.SelID = -1
 	t.SelectedObjects = make(map[int]bool)
 	t.SelectedVerts = make(map[int]bool)
 	t.SelectedEdges = make(map[int]bool)
 	t.SelectedFaces = make(map[int]bool)
 
+	// Scaffold a default cube if the scene is empty, but do NOT select it.
 	if len(ctx.Objects) == 0 {
 		ctx.AddObject("SceneRoot", mesh.Cube(2))
+		ctx.SelID = -1
+		t.ClearAllSelections()
 	}
-	ctx.SelID = ctx.Objects[0].ID
-	t.SelectedObjects[ctx.SelID] = true
 	return nil
 }
 

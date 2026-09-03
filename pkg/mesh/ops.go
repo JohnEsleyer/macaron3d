@@ -456,6 +456,197 @@ func (m *Data) LoopCut(startEdgeIdx int, factor float32) bool {
 	return true
 }
 
+// LoopCutRingSegment is one quad of a continuous edge loop: the entry
+// edge (EdgeStart) the loop arrived on and the opposite edge (EdgeOpp)
+// it exits through.
+type LoopCutRingSegment struct {
+	FaceIdx   int
+	EdgeStart [2]int
+	EdgeOpp   [2]int
+}
+
+// GetLoopCutRing walks the continuous quad-only edge loop through
+// startEdgeIdx, returning one segment per visited quad face. Stops at
+// triangles, n-gons, boundaries, or already-visited faces. Empty (nil)
+// when no quad ring exists.
+func (m *Data) GetLoopCutRing(startEdgeIdx int) []LoopCutRingSegment {
+	if startEdgeIdx < 0 || startEdgeIdx >= len(m.Edges) {
+		return nil
+	}
+	curEdge := m.Edges[startEdgeIdx]
+	visitedFaces := make(map[int]bool)
+	var ring []LoopCutRingSegment
+
+	findOppositeInQuad := func(fi int, vA, vB int) (oppVA, oppVB int, ok bool) {
+		f := m.Faces[fi]
+		if len(f.Indices) != 4 {
+			return 0, 0, false
+		}
+		for i := 0; i < 4; i++ {
+			c1, c2 := f.Indices[i], f.Indices[(i+1)%4]
+			if (c1 == vA && c2 == vB) || (c1 == vB && c2 == vA) {
+				opp1, opp2 := f.Indices[(i+2)%4], f.Indices[(i+3)%4]
+				return opp1, opp2, true
+			}
+		}
+		return 0, 0, false
+	}
+
+	queue := [][3]int{{curEdge.V1, curEdge.V2, -1}}
+	for len(queue) > 0 {
+		item := queue[0]
+		queue = queue[1:]
+		vA, vB, prevFace := item[0], item[1], item[2]
+
+		for fi, f := range m.Faces {
+			if fi == prevFace || visitedFaces[fi] || len(f.Indices) != 4 {
+				continue
+			}
+			hasEdge := false
+			for i := 0; i < 4; i++ {
+				c1, c2 := f.Indices[i], f.Indices[(i+1)%4]
+				if (c1 == vA && c2 == vB) || (c1 == vB && c2 == vA) {
+					hasEdge = true
+					break
+				}
+			}
+			if hasEdge {
+				visitedFaces[fi] = true
+				oppA, oppB, ok := findOppositeInQuad(fi, vA, vB)
+				if ok {
+					ring = append(ring, LoopCutRingSegment{
+						FaceIdx:   fi,
+						EdgeStart: [2]int{vA, vB},
+						EdgeOpp:   [2]int{oppA, oppB},
+					})
+					queue = append(queue, [3]int{oppA, oppB, fi})
+				}
+				break
+			}
+		}
+	}
+	return ring
+}
+
+// LoopCutMulti inserts numCuts parallel cuts across the quad edge loop
+// through startEdgeIdx, each offset by slide (-0.95..0.95) along the cut
+// direction. Every resulting face stays a quad with vertex-UV-derived
+// corner UVs, so textures survive the cut. Returns false when no quad
+// ring exists (triangles/n-gons stop the loop).
+func (m *Data) LoopCutMulti(startEdgeIdx int, numCuts int, slide float32) bool {
+	if numCuts < 1 {
+		numCuts = 1
+	}
+	if slide < -0.95 {
+		slide = -0.95
+	}
+	if slide > 0.95 {
+		slide = 0.95
+	}
+	ring := m.GetLoopCutRing(startEdgeIdx)
+	if len(ring) == 0 {
+		return false
+	}
+
+	lerp := func(a, b float32, t float32) float32 { return a + (b-a)*t }
+
+	type splitKey struct {
+		edge [2]int
+		cut  int
+	}
+	splitCache := make(map[splitKey]int)
+	getOrAddSplitVert := func(v1, v2 int, fac float32, cutIdx int) int {
+		k := splitKey{edge: [2]int{v1, v2}, cut: cutIdx}
+		ordered := k.edge
+		f := fac
+		if v1 > v2 {
+			ordered = [2]int{v2, v1}
+			f = 1.0 - fac
+			k.edge = ordered
+		}
+		if idx, ok := splitCache[k]; ok {
+			return idx
+		}
+		p1 := m.Vertices[v1].Position
+		p2 := m.Vertices[v2].Position
+		newPos := rl.Vector3Add(p1, rl.Vector3Scale(rl.Vector3Subtract(p2, p1), f))
+		u1 := m.Vertices[v1].UV
+		u2 := m.Vertices[v2].UV
+		newUV := rl.Vector2{X: lerp(u1.X, u2.X, f), Y: lerp(u1.Y, u2.Y, f)}
+		newIdx := len(m.Vertices)
+		m.Vertices = append(m.Vertices, Vertex{Position: newPos, Normal: m.Vertices[v1].Normal, UV: newUV})
+		splitCache[k] = newIdx
+		return newIdx
+	}
+
+	uvOf := func(vi int) rl.Vector2 {
+		if vi >= 0 && vi < len(m.Vertices) {
+			return m.Vertices[vi].UV
+		}
+		return rl.Vector2{}
+	}
+
+	for _, seg := range ring {
+		f := m.Faces[seg.FaceIdx]
+		if len(f.Indices) != 4 {
+			continue
+		}
+		// Order corners so e0->e1 is the entry edge in face order.
+		e := [4]int{f.Indices[0], f.Indices[1], f.Indices[2], f.Indices[3]}
+		base := -1
+		for i := 0; i < 4; i++ {
+			c1, c2 := e[i], e[(i+1)%4]
+			if (c1 == seg.EdgeStart[0] && c2 == seg.EdgeStart[1]) ||
+				(c1 == seg.EdgeStart[1] && c2 == seg.EdgeStart[0]) {
+				base = i
+				break
+			}
+		}
+		if base == -1 {
+			continue
+		}
+		e0, e1 := e[base], e[(base+1)%4]
+		e2, e3 := e[(base+2)%4], e[(base+3)%4]
+
+		startSplits := make([]int, numCuts)
+		oppSplits := make([]int, numCuts)
+		for c := 0; c < numCuts; c++ {
+			t := (float32(c) + 1.0) / float32(numCuts+1)
+			t += slide * (1.0 / float32(numCuts+2))
+			if t < 0.02 {
+				t = 0.02
+			}
+			if t > 0.98 {
+				t = 0.98
+			}
+			startSplits[c] = getOrAddSplitVert(e0, e1, t, c)
+			oppSplits[c] = getOrAddSplitVert(e3, e2, t, c)
+		}
+
+		mkFace := func(indices []int) Face {
+			uvs := make([]rl.Vector2, len(indices))
+			for i, vi := range indices {
+				uvs[i] = uvOf(vi)
+			}
+			return Face{Indices: indices, UVs: uvs, Normal: f.Normal}
+		}
+
+		m.Faces[seg.FaceIdx] = mkFace([]int{e0, startSplits[0], oppSplits[0], e3})
+		for c := 0; c < numCuts-1; c++ {
+			m.Faces = append(m.Faces, mkFace([]int{
+				startSplits[c], startSplits[c+1], oppSplits[c+1], oppSplits[c],
+			}))
+		}
+		m.Faces = append(m.Faces, mkFace([]int{
+			startSplits[numCuts-1], e1, e2, oppSplits[numCuts-1],
+		}))
+	}
+
+	m.RebuildEdges()
+	m.RecalculateNormals()
+	return true
+}
+
 // KnifeCut splits a face across two arbitrary points with topology preservation
 func (m *Data) KnifeCut(faceIdx int, p1, p2 rl.Vector3) bool {
 	if faceIdx < 0 || faceIdx >= len(m.Faces) {

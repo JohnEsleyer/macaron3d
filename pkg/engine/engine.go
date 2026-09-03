@@ -50,6 +50,7 @@ func Launch(targetDir string, tool Tool) {
 	ctx := &Context{
 		Project:        proj,
 		Camera:         &vp,
+		SelID:          -1, // No object selected by default.
 		HoveredFace:    -1,
 		HoveredVert:    -1,
 		ShowAxisUnits:  true,
@@ -66,13 +67,13 @@ func Launch(targetDir string, tool Tool) {
 				o.IsDirty = true
 				ctx.Objects = append(ctx.Objects, o)
 			}
-			if len(ctx.Objects) > 0 {
-				ctx.SelID = ctx.Objects[0].ID
-			}
+			// Empty selection is valid: do not force-select object 0.
+			ctx.SelID = -1
 		}
 	}
 	if len(ctx.Objects) == 0 {
 		ctx.AddObject("Cube", mesh.Cube(2))
+		ctx.SelID = -1 // AddObject selects; startup must stay unselected.
 	}
 	// Resolve manifest material assignments (textures painted in any
 	// tool) onto the loaded objects via the shared texture cache.
@@ -272,14 +273,18 @@ func Launch(targetDir string, tool Tool) {
 
 		if imgui.BeginMainMenuBar() {
 			if imgui.BeginMenu("View") {
+				if imgui.MenuItemBoolPtr("Orthographic (Numpad 5)", "", &vp.IsOrtho) {
+					vp.Update()
+				}
+				if imgui.MenuItemBoolPtr("Auto-Ortho on Snap", "", &vp.AutoOrthoOnSnap) {
+					// Persisted for the session; snaps honor it immediately.
+				}
+				imgui.Separator()
 				for _, v := range []string{"Front", "Back", "Right", "Left", "Top", "Bottom", "Iso"} {
 					vv := v
 					if imgui.MenuItemBool(vv) {
 						vp.Snap(vv)
 					}
-				}
-				if imgui.MenuItemBool("Toggle Ortho (Numpad 5)") {
-					vp.ToggleOrtho()
 				}
 				imgui.EndMenu()
 			}
@@ -290,6 +295,45 @@ func Launch(targetDir string, tool Tool) {
 				imgui.EndMenu()
 			}
 			imgui.EndMainMenuBar()
+		}
+
+		// Top-right projection badge (below the nav gizmo, above the
+		// tool mode pill): ORTHOGRAPHIC (gold) / PERSPECTIVE (blue).
+		{
+			io := imgui.CurrentIO()
+			displaySize := io.DisplaySize()
+			hudFlags := imgui.WindowFlagsNoDecoration |
+				imgui.WindowFlagsNoBackground |
+				imgui.WindowFlagsNoMove |
+				imgui.WindowFlagsNoSavedSettings |
+				imgui.WindowFlagsNoFocusOnAppearing |
+				imgui.WindowFlagsNoNav |
+				imgui.WindowFlagsNoInputs
+			imgui.SetNextWindowPosV(imgui.NewVec2(0, 0), imgui.CondAlways, imgui.NewVec2(0, 0))
+			imgui.SetNextWindowSizeV(displaySize, imgui.CondAlways)
+			if imgui.BeginV("##EngineProjectionHUD", nil, hudFlags) {
+				drawList := imgui.WindowDrawList()
+				var projText string
+				var badgeBorder uint32
+				if vp.IsOrtho {
+					projText = "ORTHOGRAPHIC [Numpad 5]"
+					badgeBorder = imgui.ColorConvertFloat4ToU32(imgui.NewVec4(1.0, 0.75, 0.20, 0.95))
+				} else {
+					projText = "PERSPECTIVE [Numpad 5]"
+					badgeBorder = imgui.ColorConvertFloat4ToU32(imgui.NewVec4(0.35, 0.70, 1.0, 0.95))
+				}
+				badgeW := float32(len(projText)*7 + 24)
+				badgeX := displaySize.X - badgeW - 16.0
+				badgeY := float32(176.0)
+				p1 := imgui.NewVec2(badgeX, badgeY)
+				p2 := imgui.NewVec2(badgeX+badgeW, badgeY+22.0)
+				bgCol := imgui.ColorConvertFloat4ToU32(imgui.NewVec4(0.08, 0.10, 0.14, 0.88))
+				txtCol := imgui.ColorConvertFloat4ToU32(imgui.NewVec4(1.0, 1.0, 1.0, 1.0))
+				drawList.AddRectFilledV(p1, p2, bgCol, 4, 0)
+				drawList.AddRectV(p1, p2, badgeBorder, 4, 1.5, 0)
+				drawList.AddTextVec2(imgui.NewVec2(badgeX+12, badgeY+4), txtCol, projText)
+			}
+			imgui.End()
 		}
 
 		if showAboutDialog {
@@ -316,7 +360,7 @@ func Launch(targetDir string, tool Tool) {
 				imgui.BulletText("MMB / Shift+MMB : Orbit / Pan Camera")
 				imgui.BulletText("Alt + Z         : Toggle X-Ray Translucency")
 				imgui.BulletText("Ctrl + Z / Y    : Universal Undo / Redo")
-				imgui.BulletText("Numpad 1 / 3 / 7: Front / Right / Top View (Auto-snaps Ortho)")
+				imgui.BulletText("Numpad 1 / 3 / 7: Front / Right / Top View (Auto-Ortho optional)")
 			}
 			imgui.End()
 		}

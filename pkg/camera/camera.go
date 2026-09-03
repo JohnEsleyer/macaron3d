@@ -14,6 +14,12 @@ type Viewport struct {
 	Target    rl.Vector3
 	IsOrtho   bool
 	OrthoSize float32
+	// AutoOrthoOnSnap: snapping to an axis-aligned view also switches to
+	// orthographic. Off by default so snaps preserve perspective.
+	AutoOrthoOnSnap bool
+	// WheelZoom: mouse-wheel dollies the camera. Tools may disable it
+	// while the wheel drives a modal (e.g. Loop Cut count).
+	WheelZoom bool
 }
 
 func New() Viewport {
@@ -22,6 +28,7 @@ func New() Viewport {
 		Target:    rl.Vector3{X: 0, Y: 1, Z: 0},
 		OrthoSize: 8,
 		Camera:    rl.Camera3D{Up: rl.Vector3{X: 0, Y: 1, Z: 0}, Fovy: 45, Projection: rl.CameraPerspective},
+		WheelZoom: true,
 	}
 	vp.Update()
 	return vp
@@ -48,16 +55,18 @@ func (vp *Viewport) HandleInput(allow bool) {
 	if !allow {
 		return
 	}
-	if w := rl.GetMouseWheelMove(); w != 0 {
-		vp.Distance -= w * vp.Distance * 0.12
-		if vp.Distance < 0.2 {
-			vp.Distance = 0.2
+	if vp.WheelZoom {
+		if w := rl.GetMouseWheelMove(); w != 0 {
+			vp.Distance -= w * vp.Distance * 0.12
+			if vp.Distance < 0.2 {
+				vp.Distance = 0.2
+			}
+			vp.OrthoSize -= w * vp.OrthoSize * 0.12
+			if vp.OrthoSize < 0.5 {
+				vp.OrthoSize = 0.5
+			}
+			vp.Update()
 		}
-		vp.OrthoSize -= w * vp.OrthoSize * 0.12
-		if vp.OrthoSize < 0.5 {
-			vp.OrthoSize = 0.5
-		}
-		vp.Update()
 	}
 	orbit := rl.IsMouseButtonDown(rl.MouseButtonMiddle) || (rl.IsKeyDown(rl.KeyLeftAlt) && rl.IsMouseButtonDown(rl.MouseButtonLeft))
 	pan := rl.IsMouseButtonDown(rl.MouseButtonMiddle) && (rl.IsKeyDown(rl.KeyLeftShift) || rl.IsKeyDown(rl.KeyRightShift))
@@ -87,9 +96,9 @@ func (vp *Viewport) HandleInput(allow bool) {
 	}
 }
 
-// Snap orients the camera to canonical views, preserving current orthographic/perspective state
-// unless forceOrtho is provided and set to true.
-// Axis-aligned views (Front/Back/Right/Left/Top/Bottom) always force orthographic for a true 2D feel.
+// Snap orients the camera to canonical views, preserving the current
+// orthographic/perspective state unless AutoOrthoOnSnap is enabled (then
+// axis-aligned snaps switch to ortho) or forceOrtho is explicitly true.
 func (vp *Viewport) Snap(view string, forceOrtho ...bool) {
 	axisAligned := true
 	switch view {
@@ -109,7 +118,7 @@ func (vp *Viewport) Snap(view string, forceOrtho ...bool) {
 		vp.Yaw, vp.Pitch = 45, 30
 		axisAligned = false
 	}
-	if axisAligned || (len(forceOrtho) > 0 && forceOrtho[0]) {
+	if (vp.AutoOrthoOnSnap && axisAligned) || (len(forceOrtho) > 0 && forceOrtho[0]) {
 		vp.IsOrtho = true
 	}
 	vp.Update()

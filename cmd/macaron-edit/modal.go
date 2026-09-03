@@ -318,6 +318,8 @@ func (t *EditTool) endModalLocked(ctx *engine.Context, cancelled bool) {
 	ctx.ConsumeMouseClick()
 	t.IsDraggingBox = false
 	t.PotentialBoxSelect = false
+	// Restore camera wheel-zoom (suppressed by wheel-driven modals).
+	ctx.Camera.WheelZoom = true
 }
 
 func (t *EditTool) applyModal(ctx *engine.Context) {

@@ -276,6 +276,7 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 			imgui.MenuItemBoolPtr("Modifier Stack", "", &t.ShowModifiers)
 			imgui.MenuItemBoolPtr("3D Image Planes", "", &t.ShowImagePlanes)
 			imgui.MenuItemBoolPtr("Object Inspector", "", &t.ShowInspector)
+			imgui.MenuItemBoolPtr("Loop Cut Settings", "", &t.ShowLoopCutPanel)
 			imgui.EndMenu()
 		}
 		imgui.EndMainMenuBar()
@@ -334,7 +335,11 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 			if imgui.Button("Loop Cut [Ctrl+R]") {
 				if t.ActiveOp == OpNone && ctx.TryAcquireOp(OpLoopCut.String()) {
 					t.ActiveOp = OpLoopCut
-					t.showBanner("Loop Cut: Hover edge ring & Click to apply")
+					t.LoopCutLines = nil
+					t.HoveredLoopEdge = -1
+					t.ShowLoopCutPanel = true
+					ctx.Camera.WheelZoom = false
+					t.showBanner("Loop Cut: hover a ring, scroll = cuts, LMB = commit")
 				} else {
 					t.showBanner("Busy: finish or cancel current operation first (Esc)")
 				}
@@ -535,6 +540,23 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 					}
 				}
 			}
+		}
+		imgui.End()
+	}
+
+	// ----------------------------------------------------
+	// LOOP CUT CONFIGURATION (auto-opens with the modal)
+	// ----------------------------------------------------
+	if t.ActiveOp == OpLoopCut || t.ShowLoopCutPanel {
+		imgui.SetNextWindowPosV(imgui.NewVec2(displaySize.X-330, displaySize.Y-210), imgui.CondFirstUseEver, imgui.NewVec2(0, 0))
+		imgui.SetNextWindowSizeV(imgui.NewVec2(310, 160), imgui.CondFirstUseEver)
+		if imgui.BeginV("Loop Cut Configuration", &t.ShowLoopCutPanel, imgui.WindowFlagsNone) {
+			imgui.SliderInt("Number of Cuts", &t.LoopCut.NumCuts, 1, 16)
+			imgui.SliderFloat("Slide Offset", &t.LoopCut.Slide, -0.90, 0.90)
+			imgui.TextDisabled("Hotkeys in viewport:")
+			imgui.BulletText("Scroll wheel : change cut count")
+			imgui.BulletText("LMB click    : commit cuts")
+			imgui.BulletText("Esc / RMB    : cancel")
 		}
 		imgui.End()
 	}

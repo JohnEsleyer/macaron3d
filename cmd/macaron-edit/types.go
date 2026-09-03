@@ -105,6 +105,12 @@ type PolyDrawConfig struct {
 	ExtrudeDistance float32
 }
 
+// LoopCutConfig stores the interactive multi-cut settings for Loop Cut.
+type LoopCutConfig struct {
+	NumCuts int32   // Parallel cuts per commit (1..16, wheel-adjustable)
+	Slide   float32 // Offset along the cut direction (-0.9..0.9)
+}
+
 type EditTool struct {
 	Mode     SelectMode
 	ViewMode ViewMode
@@ -162,6 +168,11 @@ type EditTool struct {
 	PolyDrawPoints []rl.Vector3
 
 	LoopCutLines [][2]rl.Vector3
+
+	// Loop Cut modal state & configuration
+	LoopCut       LoopCutConfig
+	ShowLoopCutPanel bool
+	HoveredLoopEdge  int
 
 	BannerMsg   string
 	BannerTimer float32

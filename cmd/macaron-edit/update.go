@@ -237,6 +237,37 @@ func (t *EditTool) computeKnifeCursorAndSnaps(ctx *engine.Context, mousePos rl.V
 	return bestPos, bestFace, bestVert
 }
 
+// findLoopCutHoverEdge returns the nearest mesh edge to the cursor in
+// screen space (20px threshold), or -1. Used by the Loop Cut modal,
+// which runs while the idle hover pass is suspended.
+func (t *EditTool) findLoopCutHoverEdge(ctx *engine.Context, obj *mesh.Object, mousePos rl.Vector2) int {
+	best := -1
+	bestDist := float32(20.0)
+	for i, e := range obj.Mesh.Edges {
+		if e.V1 >= len(obj.Mesh.Vertices) || e.V2 >= len(obj.Mesh.Vertices) {
+			continue
+		}
+		wp1 := obj.TransformPointWorld(obj.Mesh.Vertices[e.V1].Position, ctx.Objects)
+		wp2 := obj.TransformPointWorld(obj.Mesh.Vertices[e.V2].Position, ctx.Objects)
+		sp1 := rl.GetWorldToScreen(wp1, ctx.Camera.Camera)
+		sp2 := rl.GetWorldToScreen(wp2, ctx.Camera.Camera)
+		l2 := rl.Vector2DistanceSqr(sp1, sp2)
+		if l2 <= 0 {
+			continue
+		}
+		tVal := ((mousePos.X-sp1.X)*(sp2.X-sp1.X) + (mousePos.Y-sp1.Y)*(sp2.Y-sp1.Y)) / l2
+		if tVal < 0 || tVal > 1 {
+			continue
+		}
+		proj := rl.Vector2{X: sp1.X + tVal*(sp2.X-sp1.X), Y: sp1.Y + tVal*(sp2.Y-sp1.Y)}
+		if d := rl.Vector2Distance(mousePos, proj); d < bestDist {
+			bestDist = d
+			best = i
+		}
+	}
+	return best
+}
+
 func (t *EditTool) commitKnifeChain(ctx *engine.Context) {
 	obj := ctx.ActiveObject()
 	if obj == nil || len(t.KnifeChain) < 2 {
@@ -341,10 +372,7 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 		t.BannerTimer -= dt
 	}
 
-	if ctx.ActiveObject() == nil && len(ctx.Objects) > 0 {
-		ctx.SelID = ctx.Objects[0].ID
-		t.SelectedObjects = map[int]bool{ctx.SelID: true}
-	}
+	// Empty selection (ctx.SelID == -1) is valid: never auto-reselect here.
 
 	allowUI := !imgui.CurrentIO().WantCaptureMouse() && !imgui.CurrentIO().WantCaptureKeyboard()
 	obj := ctx.ActiveObject()
@@ -542,6 +570,9 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 
 	// ----------------------------------------------------
 	// 3. LOOP CUT (MUTUALLY EXCLUSIVE OPERATION)
+	// Interactive multi-cut: wheel = cut count, panel = slide.
+	// Edge hover is recomputed locally: the idle hover pass is
+	// gated on ActiveOp == OpNone, so t.HoveredEdge is stale here.
 	// ----------------------------------------------------
 	if t.ActiveOp == OpLoopCut {
 		t.IsDraggingBox = false
@@ -552,29 +583,72 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 
 		if rl.IsMouseButtonPressed(rl.MouseButtonRight) || rl.IsKeyPressed(rl.KeyEscape) {
 			t.LoopCutLines = nil
+			t.HoveredLoopEdge = -1
 			t.endModalLocked(ctx, true)
 			t.showBanner("Loop Cut cancelled")
 			return
 		}
 
-		t.LoopCutLines = nil
-		if obj != nil && t.HoveredEdge != -1 && t.HoveredEdge < len(obj.Mesh.Edges) {
-			e := obj.Mesh.Edges[t.HoveredEdge]
-			if e.V1 < len(obj.Mesh.Vertices) && e.V2 < len(obj.Mesh.Vertices) {
-				p1 := obj.TransformPointWorld(obj.Mesh.Vertices[e.V1].Position, ctx.Objects)
-				p2 := obj.TransformPointWorld(obj.Mesh.Vertices[e.V2].Position, ctx.Objects)
-
-				if rl.IsMouseButtonPressed(rl.MouseButtonLeft) {
-					if obj.Mesh.LoopCut(t.HoveredEdge, 0.5) {
-						obj.IsDirty = true
-						ctx.History.Save(ctx.Objects, ctx.SelID)
-						t.showBanner("Loop cut applied across face ring")
-					}
-					t.LoopCutLines = nil
-					t.endModalLocked(ctx, false)
-					return
+		// Mouse wheel adjusts the cut count (camera wheel-zoom is
+		// suppressed via WheelZoom while this op is active).
+		if allowUI {
+			if wheel := rl.GetMouseWheelMove(); wheel != 0 {
+				t.LoopCut.NumCuts += int32(wheel)
+				if t.LoopCut.NumCuts < 1 {
+					t.LoopCut.NumCuts = 1
 				}
-				t.LoopCutLines = [][2]rl.Vector3{{p1, p2}}
+				if t.LoopCut.NumCuts > 16 {
+					t.LoopCut.NumCuts = 16
+				}
+				t.showBanner(fmt.Sprintf("Loop Cut: %d cut(s) — scroll to adjust, LMB to commit", t.LoopCut.NumCuts))
+			}
+		}
+
+		t.LoopCutLines = nil
+		t.HoveredLoopEdge = -1
+		if allowUI && obj != nil {
+			t.HoveredLoopEdge = t.findLoopCutHoverEdge(ctx, obj, rl.GetMousePosition())
+		}
+		if obj != nil && t.HoveredLoopEdge != -1 && t.HoveredLoopEdge < len(obj.Mesh.Edges) {
+			ring := obj.Mesh.GetLoopCutRing(t.HoveredLoopEdge)
+			numCuts := int(t.LoopCut.NumCuts)
+			if numCuts < 1 {
+				numCuts = 1
+			}
+			for _, seg := range ring {
+				pA1 := obj.TransformPointWorld(obj.Mesh.Vertices[seg.EdgeStart[0]].Position, ctx.Objects)
+				pA2 := obj.TransformPointWorld(obj.Mesh.Vertices[seg.EdgeStart[1]].Position, ctx.Objects)
+				pB1 := obj.TransformPointWorld(obj.Mesh.Vertices[seg.EdgeOpp[0]].Position, ctx.Objects)
+				pB2 := obj.TransformPointWorld(obj.Mesh.Vertices[seg.EdgeOpp[1]].Position, ctx.Objects)
+				for c := 0; c < numCuts; c++ {
+					fac := (float32(c) + 1.0) / float32(numCuts+1)
+					fac += t.LoopCut.Slide * (1.0 / float32(numCuts+2))
+					if fac < 0.02 {
+						fac = 0.02
+					}
+					if fac > 0.98 {
+						fac = 0.98
+					}
+					ptA := rl.Vector3Add(pA1, rl.Vector3Scale(rl.Vector3Subtract(pA2, pA1), fac))
+					ptB := rl.Vector3Add(pB2, rl.Vector3Scale(rl.Vector3Subtract(pB1, pB2), fac))
+					t.LoopCutLines = append(t.LoopCutLines, [2]rl.Vector3{ptA, ptB})
+				}
+			}
+
+			if allowUI && rl.IsMouseButtonPressed(rl.MouseButtonLeft) {
+				if len(ring) == 0 {
+					t.showBanner("Loop Cut: no quad ring here (stops at triangles/n-gons)")
+				} else if obj.Mesh.LoopCutMulti(t.HoveredLoopEdge, numCuts, t.LoopCut.Slide) {
+					obj.IsDirty = true
+					ctx.History.Save(ctx.Objects, ctx.SelID)
+					t.showBanner(fmt.Sprintf("Applied %d loop cut(s) across %d quad(s)", numCuts, len(ring)))
+				} else {
+					t.showBanner("Loop Cut failed")
+				}
+				t.LoopCutLines = nil
+				t.HoveredLoopEdge = -1
+				t.endModalLocked(ctx, false)
+				return
 			}
 		}
 		return
@@ -784,7 +858,11 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 		if ctrl && rl.IsKeyPressed(rl.KeyR) {
 			if ctx.TryAcquireOp(OpLoopCut.String()) {
 				t.ActiveOp = OpLoopCut
-				t.showBanner("Loop Cut Mode: Hover edge ring & Click to apply")
+				t.LoopCutLines = nil
+				t.HoveredLoopEdge = -1
+				t.ShowLoopCutPanel = true
+				ctx.Camera.WheelZoom = false
+				t.showBanner("Loop Cut: hover a ring, scroll = cuts, LMB = commit")
 			} else {
 				t.showBanner("Busy: finish or cancel current operation first (Esc)")
 			}
