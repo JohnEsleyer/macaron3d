@@ -1,6 +1,8 @@
 package main
 
 import (
+	"math"
+
 	"github.com/AllenDang/cimgui-go/imgui"
 	rl "github.com/gen2brain/raylib-go/raylib"
 	"macaron/pkg/engine"
@@ -34,6 +36,77 @@ func (t *EditTool) handleMouseWrapping() rl.Vector2 {
 	return wrapOffset
 }
 
+func (t *EditTool) completePolyDraw(ctx *engine.Context) {
+	if len(t.PolyDrawPoints) < 3 {
+		t.PolyDrawPoints = nil
+		t.ActiveOp = OpNone
+		t.showBanner("PolyDraw cancelled (needs at least 3 points)")
+		return
+	}
+
+	obj := ctx.ActiveObject()
+	if obj == nil {
+		ctx.AddObject("PolyMesh", mesh.Data{})
+		obj = ctx.ActiveObject()
+	}
+
+	invMat := rl.MatrixInvert(obj.GetWorldMatrix(ctx.Objects))
+	var indices []int
+	for _, pt := range t.PolyDrawPoints {
+		localPt := rl.Vector3Transform(pt, invMat)
+		ni := len(obj.Mesh.Vertices)
+		obj.Mesh.Vertices = append(obj.Mesh.Vertices, mesh.Vertex{
+			Position: localPt,
+			Normal:   rl.Vector3{Y: 1},
+		})
+		indices = append(indices, ni)
+	}
+
+	obj.Mesh.CreateFaceFromLoop(indices)
+	obj.Mesh.AutoGeneratePlanarUVs()
+	obj.Mesh.RecalculateNormals()
+	obj.IsDirty = true
+
+	t.ClearAllSelections()
+	t.SelectedObjects[obj.ID] = true
+	ctx.SelID = obj.ID
+
+	ctx.History.Save(ctx.Objects, ctx.SelID)
+	t.showBanner("Created polygon face mesh!")
+	t.PolyDrawPoints = nil
+	t.ActiveOp = OpNone
+}
+
+func (t *EditTool) getRayPlaneIntersection(ray rl.Ray, cam rl.Camera3D) rl.Vector3 {
+	camDir := rl.Vector3Normalize(rl.Vector3Subtract(cam.Target, cam.Position))
+	planeNormal := camDir
+	planePoint := cam.Target
+
+	absX := float32(math.Abs(float64(camDir.X)))
+	absY := float32(math.Abs(float64(camDir.Y)))
+	absZ := float32(math.Abs(float64(camDir.Z)))
+
+	if absY > absX && absY > absZ {
+		planeNormal = rl.Vector3{Y: 1}
+		planePoint = rl.Vector3{Y: t.PolyDrawPlaneY}
+	} else if absX > absY && absX > absZ {
+		planeNormal = rl.Vector3{X: 1}
+		planePoint = rl.Vector3{X: 0}
+	} else if absZ > absX && absZ > absY {
+		planeNormal = rl.Vector3{Z: 1}
+		planePoint = rl.Vector3{X: 0}
+	}
+
+	denom := rl.Vector3DotProduct(planeNormal, ray.Direction)
+	if float32(math.Abs(float64(denom))) > 1e-5 {
+		tVal := rl.Vector3DotProduct(rl.Vector3Subtract(planePoint, ray.Position), planeNormal) / denom
+		if tVal > 0 {
+			return rl.Vector3Add(ray.Position, rl.Vector3Scale(ray.Direction, tVal))
+		}
+	}
+	return rl.Vector3Add(ray.Position, rl.Vector3Scale(ray.Direction, 10.0))
+}
+
 func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 	switch t.ViewMode {
 	case ViewEdit:
@@ -52,6 +125,73 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 
 	allowUI := !imgui.CurrentIO().WantCaptureMouse() && !imgui.CurrentIO().WantCaptureKeyboard()
 	obj := ctx.ActiveObject()
+
+	// Compute hovered vertex/edge BEFORE modal ops so Knife, LoopCut, etc. have fresh hover state
+	t.HoveredVert = -1
+	t.HoveredEdge = -1
+	t.HoveredFace = ctx.HoveredFace
+	t.HoveredObj = -1
+
+	if allowUI {
+		mousePos := rl.GetMousePosition()
+		if t.Mode == ModeObject || t.ViewMode == ViewObject {
+			bestDist := float32(1e9)
+			bestID := -1
+			for _, o := range ctx.Objects {
+				if hit, dist, _ := o.Raycast(rl.GetMouseRay(mousePos, ctx.Camera.Camera)); hit {
+					if dist < bestDist {
+						bestDist = dist
+						bestID = o.ID
+					}
+				}
+			}
+			t.HoveredObj = bestID
+		} else if obj != nil {
+			if t.Mode == ModeVertex || t.ActiveOp == OpKnife {
+				bestDist := float32(20.0)
+				for i, v := range obj.Mesh.Vertices {
+					wp := obj.TransformPointWorld(v.Position, ctx.Objects)
+					sp := rl.GetWorldToScreen(wp, ctx.Camera.Camera)
+					d := rl.Vector2Distance(mousePos, sp)
+					if d < bestDist {
+						bestDist = d
+						t.HoveredVert = i
+					}
+				}
+			}
+			if t.Mode == ModeEdge || t.ActiveOp == OpLoopCut {
+				bestDist := float32(14.0)
+				for i, e := range obj.Mesh.Edges {
+					if e.V1 < len(obj.Mesh.Vertices) && e.V2 < len(obj.Mesh.Vertices) {
+						wp1 := obj.TransformPointWorld(obj.Mesh.Vertices[e.V1].Position, ctx.Objects)
+						wp2 := obj.TransformPointWorld(obj.Mesh.Vertices[e.V2].Position, ctx.Objects)
+						sp1 := rl.GetWorldToScreen(wp1, ctx.Camera.Camera)
+						sp2 := rl.GetWorldToScreen(wp2, ctx.Camera.Camera)
+
+						l2 := rl.Vector2DistanceSqr(sp1, sp2)
+						var d float32
+						if l2 == 0 {
+							d = rl.Vector2Distance(mousePos, sp1)
+						} else {
+							tVal := ((mousePos.X-sp1.X)*(sp2.X-sp1.X) + (mousePos.Y-sp1.Y)*(sp2.Y-sp1.Y)) / l2
+							if tVal < 0 {
+								d = rl.Vector2Distance(mousePos, sp1)
+							} else if tVal > 1 {
+								d = rl.Vector2Distance(mousePos, sp2)
+							} else {
+								proj := rl.Vector2{X: sp1.X + tVal*(sp2.X-sp1.X), Y: sp1.Y + tVal*(sp2.Y-sp1.Y)}
+								d = rl.Vector2Distance(mousePos, proj)
+							}
+						}
+						if d < bestDist {
+							bestDist = d
+							t.HoveredEdge = i
+						}
+					}
+				}
+			}
+		}
+	}
 
 	if allowUI && (rl.IsKeyDown(rl.KeyLeftAlt) || rl.IsKeyDown(rl.KeyRightAlt)) && rl.IsKeyPressed(rl.KeyZ) {
 		if t.ViewMode == ViewXRay {

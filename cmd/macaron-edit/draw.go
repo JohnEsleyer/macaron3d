@@ -13,28 +13,52 @@ import (
 	"macaron/pkg/render"
 )
 
+func imRGBA(r, g, b, a float32) uint32 {
+	return imgui.ColorConvertFloat4ToU32(imgui.NewVec4(r, g, b, a))
+}
+
 func (t *EditTool) Draw3D(ctx *engine.Context) {
 	if t.ActiveOp == OpPolyDraw {
 		for i, pt := range t.PolyDrawPoints {
-			rl.DrawSphere(pt, 0.09, rl.Gold)
+			rl.DrawSphere(pt, 0.08, rl.Gold)
 			if i > 0 {
 				rl.DrawLine3D(t.PolyDrawPoints[i-1], pt, rl.Yellow)
 			}
 		}
+
+		if len(t.PolyDrawPoints) >= 3 {
+			polyColor := rl.NewColor(255, 215, 0, 90)
+			p0 := t.PolyDrawPoints[0]
+			for j := 1; j < len(t.PolyDrawPoints)-1; j++ {
+				p1 := t.PolyDrawPoints[j]
+				p2 := t.PolyDrawPoints[j+1]
+				rl.DrawTriangle3D(p0, p1, p2, polyColor)
+				rl.DrawTriangle3D(p0, p2, p1, polyColor)
+			}
+		}
+
 		if len(t.PolyDrawPoints) > 0 {
 			mouseRay := rl.GetMouseRay(rl.GetMousePosition(), ctx.Camera.Camera)
 			var curPoint rl.Vector3
 			if ctx.RayHit {
 				curPoint = ctx.HitPos
 			} else {
-				tVal := (t.PolyDrawPlaneY - mouseRay.Position.Y) / mouseRay.Direction.Y
-				if tVal > 0 {
-					curPoint = rl.Vector3Add(mouseRay.Position, rl.Vector3Scale(mouseRay.Direction, tVal))
-				}
+				curPoint = t.getRayPlaneIntersection(mouseRay, ctx.Camera.Camera)
 			}
-			rl.DrawLine3D(t.PolyDrawPoints[len(t.PolyDrawPoints)-1], curPoint, rl.Yellow)
-			if len(t.PolyDrawPoints) >= 3 && rl.Vector3Distance(curPoint, t.PolyDrawPoints[0]) < 0.5 {
-				rl.DrawSphere(t.PolyDrawPoints[0], 0.14, rl.Green)
+
+			lastPt := t.PolyDrawPoints[len(t.PolyDrawPoints)-1]
+			rl.DrawLine3D(lastPt, curPoint, rl.Yellow)
+
+			if len(t.PolyDrawPoints) >= 2 {
+				rl.DrawLine3D(curPoint, t.PolyDrawPoints[0], rl.NewColor(255, 255, 100, 140))
+			}
+
+			if len(t.PolyDrawPoints) >= 3 {
+				spStart := rl.GetWorldToScreen(t.PolyDrawPoints[0], ctx.Camera.Camera)
+				spMouse := rl.GetMousePosition()
+				if rl.Vector2Distance(spStart, spMouse) < 22.0 || rl.Vector3Distance(curPoint, t.PolyDrawPoints[0]) < 0.6 {
+					rl.DrawSphere(t.PolyDrawPoints[0], 0.16, rl.Green)
+				}
 			}
 		}
 	}
@@ -43,23 +67,29 @@ func (t *EditTool) Draw3D(ctx *engine.Context) {
 		obj := ctx.ActiveObject()
 		for vi, v := range obj.Mesh.Vertices {
 			wp := obj.TransformPointWorld(v.Position, ctx.Objects)
-			col := rl.NewColor(90, 200, 255, 200)
-			radius := float32(0.05)
+			col := rl.NewColor(50, 200, 255, 230)
+			radius := float32(0.06)
 			if vi == t.KnifeVert1 {
-				col = rl.Yellow
-				radius = 0.10
+				col = rl.Gold
+				radius = 0.12
 			} else if vi == t.HoveredVert {
 				col = rl.Green
-				radius = 0.09
+				radius = 0.10
 			}
 			rl.DrawSphere(wp, radius, col)
 		}
 		if t.KnifeVert1 != -1 && t.KnifeVert1 < len(obj.Mesh.Vertices) {
 			p1 := obj.TransformPointWorld(obj.Mesh.Vertices[t.KnifeVert1].Position, ctx.Objects)
+			var p2 rl.Vector3
 			if t.HoveredVert != -1 && t.HoveredVert < len(obj.Mesh.Vertices) {
-				p2 := obj.TransformPointWorld(obj.Mesh.Vertices[t.HoveredVert].Position, ctx.Objects)
-				rl.DrawLine3D(p1, p2, rl.Green)
+				p2 = obj.TransformPointWorld(obj.Mesh.Vertices[t.HoveredVert].Position, ctx.Objects)
+			} else if ctx.RayHit {
+				p2 = ctx.HitPos
+			} else {
+				mouseRay := rl.GetMouseRay(rl.GetMousePosition(), ctx.Camera.Camera)
+				p2 = t.getRayPlaneIntersection(mouseRay, ctx.Camera.Camera)
 			}
+			rl.DrawLine3D(p1, p2, rl.Green)
 		}
 	}
 
@@ -74,7 +104,7 @@ func (t *EditTool) Draw3D(ctx *engine.Context) {
 			for _, o := range ctx.Objects {
 				if o.ID == id {
 					m := o.GetActiveMesh()
-					yellowTint := rl.NewColor(255, 220, 30, 130)
+					yellowFill := rl.NewColor(255, 215, 0, 110)
 					for _, f := range m.Faces {
 						if len(f.Indices) < 3 {
 							continue
@@ -83,10 +113,45 @@ func (t *EditTool) Draw3D(ctx *engine.Context) {
 						for j := 1; j < len(f.Indices)-1; j++ {
 							p1 := o.TransformPointWorld(m.Vertices[f.Indices[j]].Position, ctx.Objects)
 							p2 := o.TransformPointWorld(m.Vertices[f.Indices[j+1]].Position, ctx.Objects)
-							rl.DrawTriangle3D(p0, p1, p2, yellowTint)
+							rl.DrawTriangle3D(p0, p1, p2, yellowFill)
+							rl.DrawTriangle3D(p0, p2, p1, yellowFill)
+						}
+					}
+					for _, e := range m.Edges {
+						if e.V1 < len(m.Vertices) && e.V2 < len(m.Vertices) {
+							p1 := o.TransformPointWorld(m.Vertices[e.V1].Position, ctx.Objects)
+							p2 := o.TransformPointWorld(m.Vertices[e.V2].Position, ctx.Objects)
+							rl.DrawLine3D(p1, p2, rl.NewColor(255, 185, 20, 255))
 						}
 					}
 					t.drawSilhouetteOutline(ctx, &o, rl.Gold)
+				}
+			}
+		}
+		if t.HoveredObj != -1 && !t.SelectedObjects[t.HoveredObj] {
+			for _, o := range ctx.Objects {
+				if o.ID == t.HoveredObj {
+					m := o.GetActiveMesh()
+					hovFill := rl.NewColor(255, 255, 255, 30)
+					for _, f := range m.Faces {
+						if len(f.Indices) < 3 {
+							continue
+						}
+						p0 := o.TransformPointWorld(m.Vertices[f.Indices[0]].Position, ctx.Objects)
+						for j := 1; j < len(f.Indices)-1; j++ {
+							p1 := o.TransformPointWorld(m.Vertices[f.Indices[j]].Position, ctx.Objects)
+							p2 := o.TransformPointWorld(m.Vertices[f.Indices[j+1]].Position, ctx.Objects)
+							rl.DrawTriangle3D(p0, p1, p2, hovFill)
+							rl.DrawTriangle3D(p0, p2, p1, hovFill)
+						}
+					}
+					for _, e := range m.Edges {
+						if e.V1 < len(m.Vertices) && e.V2 < len(m.Vertices) {
+							p1 := o.TransformPointWorld(m.Vertices[e.V1].Position, ctx.Objects)
+							p2 := o.TransformPointWorld(m.Vertices[e.V2].Position, ctx.Objects)
+							rl.DrawLine3D(p1, p2, rl.NewColor(255, 255, 255, 180))
+						}
+					}
 				}
 			}
 		}
@@ -105,10 +170,10 @@ func (t *EditTool) Draw3D(ctx *engine.Context) {
 			radius := float32(0.04)
 			if t.SelectedVerts[vi] {
 				col = rl.Yellow
-				radius = 0.08
+				radius = 0.09
 			} else if vi == t.HoveredVert {
 				col = rl.White
-				radius = 0.06
+				radius = 0.07
 			}
 			rl.DrawSphere(wp, radius, col)
 		}
@@ -136,9 +201,11 @@ func (t *EditTool) Draw3D(ctx *engine.Context) {
 			isHov := (fi == t.HoveredFace) && (t.ActiveOp != OpLoopCut)
 
 			if isSel || isHov {
-				col := rl.NewColor(255, 220, 30, 160)
+				col := rl.NewColor(255, 220, 30, 170)
+				edgeCol := rl.NewColor(255, 240, 50, 255)
 				if isHov && !isSel {
-					col = rl.NewColor(255, 255, 255, 80)
+					col = rl.NewColor(255, 255, 255, 110)
+					edgeCol = rl.NewColor(255, 255, 255, 220)
 				}
 
 				p0 := obj.TransformPointWorld(obj.Mesh.Vertices[f.Indices[0]].Position, ctx.Objects)
@@ -146,6 +213,14 @@ func (t *EditTool) Draw3D(ctx *engine.Context) {
 					p1 := obj.TransformPointWorld(obj.Mesh.Vertices[f.Indices[j]].Position, ctx.Objects)
 					p2 := obj.TransformPointWorld(obj.Mesh.Vertices[f.Indices[j+1]].Position, ctx.Objects)
 					rl.DrawTriangle3D(p0, p1, p2, col)
+					rl.DrawTriangle3D(p0, p2, p1, col)
+				}
+
+				for j := 0; j < len(f.Indices); j++ {
+					nextJ := (j + 1) % len(f.Indices)
+					ep1 := obj.TransformPointWorld(obj.Mesh.Vertices[f.Indices[j]].Position, ctx.Objects)
+					ep2 := obj.TransformPointWorld(obj.Mesh.Vertices[f.Indices[nextJ]].Position, ctx.Objects)
+					rl.DrawLine3D(ep1, ep2, edgeCol)
 				}
 			}
 		}
@@ -153,6 +228,9 @@ func (t *EditTool) Draw3D(ctx *engine.Context) {
 }
 
 func (t *EditTool) DrawUI(ctx *engine.Context) {
+	io := imgui.CurrentIO()
+	displaySize := io.DisplaySize()
+
 	if imgui.BeginMainMenuBar() {
 		if imgui.BeginMenu("Add") {
 			if imgui.BeginMenu("Mesh") {
@@ -207,16 +285,15 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 
 	if t.ShowTopBar {
 		imgui.SetNextWindowPosV(imgui.NewVec2(10, 35), imgui.CondFirstUseEver, imgui.NewVec2(0, 0))
-		imgui.SetNextWindowSizeV(imgui.NewVec2(760, 70), imgui.CondFirstUseEver)
-		if imgui.BeginV("Controls##topbar", &t.ShowTopBar, imgui.WindowFlagsNoResize) {
-			modes := []string{"Object (G/R/S)", "Vertex", "Edge", "Face"}
+		imgui.SetNextWindowSizeV(imgui.NewVec2(640, 95), imgui.CondFirstUseEver)
+		if imgui.BeginV("Controls##topbar", &t.ShowTopBar, imgui.WindowFlagsHorizontalScrollbar) {
+			modes := []string{"[1] Object Selection", "[2] Face Selection", "[3] Edge Selection", "[4] Vertex Selection"}
 			curMode := int32(t.Mode)
-			imgui.SetNextItemWidth(130)
+			imgui.SetNextItemWidth(170)
 			if imgui.BeginComboV("Mode", modes[curMode], 0) {
 				for i, m := range modes {
 					if imgui.SelectableBoolV(m, i == int(curMode), 0, imgui.NewVec2(0, 0)) {
-						t.Mode = SelectMode(i)
-						t.clearSubSelections()
+						t.SetSelectionMode(SelectMode(i))
 					}
 				}
 				imgui.EndCombo()
@@ -225,7 +302,7 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 			imgui.SameLine()
 			views := []string{"Edit View", "Wireframe [Z]", "Object View", "X-Ray [Alt+Z]"}
 			curView := int32(t.ViewMode)
-			imgui.SetNextItemWidth(130)
+			imgui.SetNextItemWidth(140)
 			if imgui.BeginComboV("View", views[curView], 0) {
 				for i, v := range views {
 					if imgui.SelectableBoolV(v, i == int(curView), 0, imgui.NewVec2(0, 0)) {
@@ -235,31 +312,30 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 				imgui.EndCombo()
 			}
 
-			imgui.SameLine()
 			if imgui.Button("Draw Face (Poly)") {
 				t.ActiveOp = OpPolyDraw
 				t.PolyDrawPoints = nil
-				t.showBanner("PolyDraw: Click to place vertices -> close on start point to create face")
-			}
-			imgui.SameLine()
-			if imgui.Button("Loop Cut [Ctrl+R]") {
-				t.ActiveOp = OpLoopCut
-				t.showBanner("Loop Cut: Hover edge ring & Click to apply")
+				t.showBanner("PolyDraw: Click points -> press [Space] to complete face, [Esc] to cancel")
 			}
 			imgui.SameLine()
 			if imgui.Button("Knife [K]") {
 				t.ActiveOp = OpKnife
 				t.KnifeVert1 = -1
 				t.KnifeVert2 = -1
-				t.showBanner("Knife: Pick 1st vertex then 2nd vertex to connect edge")
+				t.showBanner("Knife: Click 1st vertex then 2nd vertex (no Shift needed)")
+			}
+			imgui.SameLine()
+			if imgui.Button("Loop Cut [Ctrl+R]") {
+				t.ActiveOp = OpLoopCut
+				t.showBanner("Loop Cut: Hover edge ring & Click to apply")
 			}
 		}
 		imgui.End()
 	}
 
 	if t.ShowOutliner {
-		imgui.SetNextWindowPosV(imgui.NewVec2(10, 115), imgui.CondFirstUseEver, imgui.NewVec2(0, 0))
-		imgui.SetNextWindowSizeV(imgui.NewVec2(320, 390), imgui.CondFirstUseEver)
+		imgui.SetNextWindowPosV(imgui.NewVec2(10, 140), imgui.CondFirstUseEver, imgui.NewVec2(0, 0))
+		imgui.SetNextWindowSizeV(imgui.NewVec2(320, 365), imgui.CondFirstUseEver)
 		if imgui.BeginV("Outliner", &t.ShowOutliner, imgui.WindowFlagsNone) {
 			imgui.InputTextWithHint("##search", "Filter objects...", &t.OutlinerSearch, 0, nil)
 			imgui.Separator()
@@ -294,8 +370,8 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 	}
 
 	if t.ShowModifiers {
-		imgui.SetNextWindowPosV(imgui.NewVec2(1040, 35), imgui.CondFirstUseEver, imgui.NewVec2(0, 0))
-		imgui.SetNextWindowSizeV(imgui.NewVec2(310, 380), imgui.CondFirstUseEver)
+		imgui.SetNextWindowPosV(imgui.NewVec2(displaySize.X-330, 140), imgui.CondFirstUseEver, imgui.NewVec2(0, 0))
+		imgui.SetNextWindowSizeV(imgui.NewVec2(310, 360), imgui.CondFirstUseEver)
 		if imgui.BeginV("Modifiers", &t.ShowModifiers, imgui.WindowFlagsNone) {
 			obj := ctx.ActiveObject()
 			if obj != nil {
@@ -362,8 +438,8 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 	}
 
 	if t.ShowReferences {
-		imgui.SetNextWindowPosV(imgui.NewVec2(1040, 425), imgui.CondFirstUseEver, imgui.NewVec2(0, 0))
-		imgui.SetNextWindowSizeV(imgui.NewVec2(310, 270), imgui.CondFirstUseEver)
+		imgui.SetNextWindowPosV(imgui.NewVec2(displaySize.X-330, 515), imgui.CondFirstUseEver, imgui.NewVec2(0, 0))
+		imgui.SetNextWindowSizeV(imgui.NewVec2(310, 260), imgui.CondFirstUseEver)
 		if imgui.BeginV("Reference Sheets", &t.ShowReferences, imgui.WindowFlagsNone) {
 			imgui.InputTextWithHint("##refpath", "Path (e.g. front.png)", &t.ManualRefPath, 0, nil)
 			planes := []string{"Front (Num 1)", "Back (Ctrl+1)", "Right (Num 3)", "Left (Ctrl+3)", "Top (Num 7)", "Bottom (Ctrl+7)"}
@@ -427,58 +503,99 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 		imgui.End()
 	}
 
-	if t.IsDraggingBox {
-		minX := int32(math.Min(float64(t.DragStartPos.X), float64(t.DragCurrentPos.X)))
-		maxX := int32(math.Max(float64(t.DragStartPos.X), float64(t.DragCurrentPos.X)))
-		minY := int32(math.Min(float64(t.DragStartPos.Y), float64(t.DragCurrentPos.Y)))
-		maxY := int32(math.Max(float64(t.DragStartPos.Y), float64(t.DragCurrentPos.Y)))
-		w, h := maxX-minX, maxY-minY
-
-		rl.DrawRectangle(minX, minY, w, h, rl.NewColor(0, 140, 255, 45))
-		rl.DrawRectangleLines(minX, minY, w, h, rl.NewColor(0, 180, 255, 220))
-	}
-
-	screenH := float32(rl.GetScreenHeight())
-	hudBadgeY := int32(screenH) - 62
 	var modeLabel string
-	var badgeColor rl.Color
+	var badgeColor [4]float32
 
 	if t.ActiveOp == OpKnife {
-		modeLabel = "KNIFE MODE (PICK 2 VERTICES)"
-		badgeColor = rl.NewColor(40, 140, 240, 240)
+		modeLabel = "KNIFE MODE (CLICK 2 VERTICES)"
+		badgeColor = [4]float32{0.20, 0.60, 0.95, 1.0}
 	} else if t.ActiveOp == OpLoopCut {
 		modeLabel = "EDGE LOOP CUT MODE"
-		badgeColor = rl.NewColor(210, 40, 180, 240)
+		badgeColor = [4]float32{0.85, 0.20, 0.75, 1.0}
 	} else if t.ActiveOp == OpPolyDraw {
-		modeLabel = "POLY DRAW (VERTEX-TO-FACE CREATOR)"
-		badgeColor = rl.NewColor(240, 160, 20, 240)
+		modeLabel = "POLY DRAW ([SPACE] APPLY, [ESC] CANCEL)"
+		badgeColor = [4]float32{0.95, 0.65, 0.15, 1.0}
 	} else {
 		switch t.Mode {
 		case ModeObject:
-			modeLabel = "OBJECT MODE"
-			badgeColor = rl.NewColor(240, 180, 30, 240)
-		case ModeVertex:
-			modeLabel = "VERTEX EDIT"
-			badgeColor = rl.NewColor(40, 170, 240, 240)
-		case ModeEdge:
-			modeLabel = "EDGE EDIT"
-			badgeColor = rl.NewColor(40, 210, 140, 240)
+			modeLabel = "OBJECT SELECTION"
+			badgeColor = [4]float32{0.95, 0.75, 0.15, 1.0}
 		case ModeFace:
-			modeLabel = "FACE EDIT"
-			badgeColor = rl.NewColor(230, 120, 40, 240)
+			modeLabel = "FACE SELECTION"
+			badgeColor = [4]float32{0.90, 0.50, 0.18, 1.0}
+		case ModeEdge:
+			modeLabel = "EDGE SELECTION"
+			badgeColor = [4]float32{0.20, 0.85, 0.55, 1.0}
+		case ModeVertex:
+			modeLabel = "VERTEX SELECTION"
+			badgeColor = [4]float32{0.20, 0.70, 0.95, 1.0}
 		}
 	}
 
-	textW := rl.MeasureText(modeLabel, 20)
-	rl.DrawRectangle(16, hudBadgeY, textW+32, 36, rl.NewColor(18, 20, 26, 230))
-	rl.DrawRectangle(16, hudBadgeY, 6, 36, badgeColor)
-	rl.DrawRectangleLines(16, hudBadgeY, textW+32, 36, rl.NewColor(60, 65, 75, 255))
-	rl.DrawText(modeLabel, 30, hudBadgeY+8, 20, rl.White)
+	overlayFlags := imgui.WindowFlagsNoDecoration |
+		imgui.WindowFlagsNoBackground |
+		imgui.WindowFlagsNoMove |
+		imgui.WindowFlagsNoSavedSettings |
+		imgui.WindowFlagsNoFocusOnAppearing |
+		imgui.WindowFlagsNoNav |
+		imgui.WindowFlagsNoInputs
 
-	if t.BannerTimer > 0 {
-		rl.DrawRectangle(16, hudBadgeY-44, 600, 32, rl.NewColor(220, 60, 50, 240))
-		rl.DrawText(t.BannerMsg, 26, hudBadgeY-36, 12, rl.White)
+	imgui.SetNextWindowPosV(imgui.NewVec2(0, 0), imgui.CondAlways, imgui.NewVec2(0, 0))
+	imgui.SetNextWindowSizeV(displaySize, imgui.CondAlways)
+
+	if imgui.BeginV("##GlobalViewportHUDOverlay", nil, overlayFlags) {
+		drawList := imgui.WindowDrawList()
+
+		// 1. Box Selection Rectangle
+		if t.IsDraggingBox {
+			minX := float32(math.Min(float64(t.DragStartPos.X), float64(t.DragCurrentPos.X)))
+			maxX := float32(math.Max(float64(t.DragStartPos.X), float64(t.DragCurrentPos.X)))
+			minY := float32(math.Min(float64(t.DragStartPos.Y), float64(t.DragCurrentPos.Y)))
+			maxY := float32(math.Max(float64(t.DragStartPos.Y), float64(t.DragCurrentPos.Y)))
+
+			drawList.AddRectFilled(imgui.NewVec2(minX, minY), imgui.NewVec2(maxX, maxY), imRGBA(0, 0.55, 1.0, 0.20))
+			drawList.AddRect(imgui.NewVec2(minX, minY), imgui.NewVec2(maxX, maxY), imRGBA(0, 0.75, 1.0, 0.85))
+		}
+
+		// 2. Top-Right Mode Indicator anchored directly under gizmo
+		topRightText := "MODE: " + modeLabel
+		pillWidth := float32(len(topRightText)*7 + 24)
+		topRightX := displaySize.X - pillWidth - 16.0
+		topRightY := float32(148.0)
+
+		p1 := imgui.NewVec2(topRightX, topRightY)
+		p2 := imgui.NewVec2(topRightX+pillWidth, topRightY+24.0)
+
+		drawList.AddRectFilledV(p1, p2, imRGBA(0.08, 0.10, 0.14, 0.90), 4, 0)
+		drawList.AddRectV(p1, p2, imRGBA(badgeColor[0], badgeColor[1], badgeColor[2], 0.95), 4, 1.5, 0)
+		drawList.AddTextVec2(imgui.NewVec2(topRightX+12, topRightY+5), imRGBA(1, 1, 1, 1), topRightText)
+
+		// 3. Bottom-Left Modal Badge
+		hudBadgeY := displaySize.Y - 56.0
+		hudBadgeWidth := float32(len(modeLabel)*8 + 36)
+		b1 := imgui.NewVec2(16.0, hudBadgeY)
+		b2 := imgui.NewVec2(16.0+hudBadgeWidth, hudBadgeY+34.0)
+
+		drawList.AddRectFilledV(b1, b2, imRGBA(0.08, 0.10, 0.14, 0.92), 4, 0)
+		drawList.AddRectFilledV(b1, imgui.NewVec2(22.0, hudBadgeY+34.0), imRGBA(badgeColor[0], badgeColor[1], badgeColor[2], 1.0), 4, 0)
+		drawList.AddRectV(b1, b2, imRGBA(0.28, 0.32, 0.40, 0.90), 4, 1.0, 0)
+		drawList.AddTextVec2(imgui.NewVec2(30.0, hudBadgeY+9.0), imRGBA(1, 1, 1, 1), modeLabel)
+
+		// 4. Temporary Notification Banner
+		if t.BannerTimer > 0 {
+			banY := hudBadgeY - 38.0
+			banW := float32(len(t.BannerMsg)*7 + 28)
+			if banW < 220 {
+				banW = 220
+			}
+			bn1 := imgui.NewVec2(16.0, banY)
+			bn2 := imgui.NewVec2(16.0+banW, banY+28.0)
+
+			drawList.AddRectFilledV(bn1, bn2, imRGBA(0.85, 0.22, 0.20, 0.92), 4, 0)
+			drawList.AddTextVec2(imgui.NewVec2(26.0, banY+6.0), imRGBA(1, 1, 1, 1), t.BannerMsg)
+		}
 	}
+	imgui.End()
 }
 
 func (t *EditTool) drawOutlinerNode(ctx *engine.Context, parentID int) {
@@ -501,7 +618,7 @@ func (t *EditTool) drawOutlinerNode(ctx *engine.Context, parentID int) {
 			if imgui.IsItemClicked() {
 				shift := rl.IsKeyDown(rl.KeyLeftShift) || rl.IsKeyDown(rl.KeyRightShift)
 				if !shift {
-					t.SelectedObjects = make(map[int]bool)
+					t.ClearAllSelections()
 				}
 				if t.SelectedObjects[o.ID] {
 					delete(t.SelectedObjects, o.ID)
@@ -516,7 +633,6 @@ func (t *EditTool) drawOutlinerNode(ctx *engine.Context, parentID int) {
 						break
 					}
 				}
-				t.clearSubSelections()
 			}
 
 			imgui.SameLine()

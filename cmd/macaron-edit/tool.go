@@ -70,6 +70,16 @@ func (t *EditTool) clearSubSelections() {
 	t.SelectedFaces = make(map[int]bool)
 }
 
+func (t *EditTool) ClearAllSelections() {
+	t.SelectedObjects = make(map[int]bool)
+	t.clearSubSelections()
+}
+
+func (t *EditTool) SetSelectionMode(m SelectMode) {
+	t.Mode = m
+	t.clearSubSelections()
+}
+
 func (t *EditTool) hasSelection(ctx *engine.Context) bool {
 	if t.Mode == ModeObject || t.ViewMode == ViewObject {
 		return len(t.SelectedObjects) > 0

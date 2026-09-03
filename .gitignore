@@ -49,6 +49,9 @@ imgui.ini
 # Logs
 *.log
 
+# AI memory — progress tracking (local only)
+ai-memory.md
+
 # Textify — LLM context generator (local only)
 textify.yaml
 codebase.txt

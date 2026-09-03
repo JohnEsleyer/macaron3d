@@ -89,7 +89,9 @@ func (vp *Viewport) HandleInput(allow bool) {
 
 // Snap orients the camera to canonical views, preserving current orthographic/perspective state
 // unless forceOrtho is provided and set to true.
+// Axis-aligned views (Front/Back/Right/Left/Top/Bottom) always force orthographic for a true 2D feel.
 func (vp *Viewport) Snap(view string, forceOrtho ...bool) {
+	axisAligned := true
 	switch view {
 	case "Front":
 		vp.Yaw, vp.Pitch = 0, 0
@@ -105,8 +107,9 @@ func (vp *Viewport) Snap(view string, forceOrtho ...bool) {
 		vp.Yaw, vp.Pitch = 0, -89.9
 	case "Iso":
 		vp.Yaw, vp.Pitch = 45, 30
+		axisAligned = false
 	}
-	if len(forceOrtho) > 0 && forceOrtho[0] {
+	if axisAligned || (len(forceOrtho) > 0 && forceOrtho[0]) {
 		vp.IsOrtho = true
 	}
 	vp.Update()

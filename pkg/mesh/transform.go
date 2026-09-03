@@ -108,6 +108,12 @@ func (o *Object) Raycast(ray rl.Ray) (hit bool, dist float32, faceIdx int) {
 				best = c.Distance
 				hitIdx = i
 			}
+			// Test backface (reversed winding)
+			c2 := rl.GetRayCollisionTriangle(ray, p0, p2, p1)
+			if c2.Hit && c2.Distance < best {
+				best = c2.Distance
+				hitIdx = i
+			}
 		}
 	}
 	if hitIdx != -1 {

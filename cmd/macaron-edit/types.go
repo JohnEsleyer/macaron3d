@@ -80,6 +80,8 @@ type EditTool struct {
 	AccumDelta      rl.Vector2
 	ModalCenter     rl.Vector3
 	OriginalVerts   []mesh.Vertex
+	OriginalFaces   []mesh.Face
+	OriginalEdges   []mesh.Edge
 	OriginalObjPos  map[int]rl.Vector3
 	OriginalObjRot  map[int]rl.Vector3
 	OriginalObjScal map[int]rl.Vector3

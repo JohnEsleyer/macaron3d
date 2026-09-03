@@ -17,7 +17,7 @@ import (
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
 
-var showAboutDialog bool = true
+var showAboutDialog bool = false
 
 func Launch(targetDir string, tool Tool) {
 	if st, err := os.Stat(targetDir); err == nil && !st.IsDir() {
@@ -145,8 +145,7 @@ func Launch(targetDir string, tool Tool) {
 			}
 		}
 
-		tool.Update(ctx, dt)
-
+		// Raycast BEFORE tool.Update so hover state is fresh for tools like Knife
 		ctx.RayHit = false
 		ctx.HoveredFace = -1
 		if obj := ctx.ActiveObject(); obj != nil && allow {
@@ -161,6 +160,8 @@ func Launch(targetDir string, tool Tool) {
 				ctx.HoveredFace = fi
 			}
 		}
+
+		tool.Update(ctx, dt)
 
 		rl.BeginMode3D(vp.Camera)
 		render.DrawStudioGrid(32, 1.0, ctx.ShowAxisUnits)
@@ -184,7 +185,9 @@ func Launch(targetDir string, tool Tool) {
 							continue
 						}
 						isHov := (ctx.RenderMode == RenderModeDefault) && sel && fi == ctx.HoveredFace
-						col := render.StudioLighting(o.Material.Color, f.Normal, viewDir, isHov, sel && ctx.RenderMode == RenderModeDefault)
+						// Only tint entire object yellow in Object mode
+						objSel := sel && ctx.RenderMode == RenderModeObject
+						col := render.StudioLighting(o.Material.Color, f.Normal, viewDir, isHov, objSel)
 						if ctx.RenderMode == RenderModeXRay {
 							col.A = 100
 						}
@@ -193,6 +196,7 @@ func Launch(targetDir string, tool Tool) {
 							p1 := o.TransformPointWorld(m.Vertices[f.Indices[j]].Position, ctx.Objects)
 							p2 := o.TransformPointWorld(m.Vertices[f.Indices[j+1]].Position, ctx.Objects)
 							rl.DrawTriangle3D(p0, p1, p2, col)
+							rl.DrawTriangle3D(p0, p2, p1, col) // backface
 						}
 					}
 				}
@@ -233,16 +237,15 @@ func Launch(targetDir string, tool Tool) {
 
 		tool.Draw3D(ctx)
 		rl.EndMode3D()
-
-		sw := float32(rl.GetScreenWidth())
-		sh := float32(rl.GetScreenHeight())
-		if snapView := render.DrawNavigationGizmo(vp.Camera, sw, sh); snapView != "" {
-			vp.Snap(snapView)
-		}
 	})
 
 	be.Run(func() {
 		imgui.ClearSizeCallbackPool()
+
+		if snapView := render.DrawNavigationGizmo(&vp); snapView != "" {
+			vp.Snap(snapView)
+		}
+
 		if imgui.BeginMainMenuBar() {
 			if imgui.BeginMenu("View") {
 				for _, v := range []string{"Front", "Back", "Right", "Left", "Top", "Bottom", "Iso"} {

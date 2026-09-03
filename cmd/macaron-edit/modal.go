@@ -21,6 +21,8 @@ func (t *EditTool) startModal(ctx *engine.Context, op ModalOp) {
 	obj := ctx.ActiveObject()
 	if obj != nil {
 		t.OriginalVerts = append([]mesh.Vertex(nil), obj.Mesh.Vertices...)
+		t.OriginalFaces = append([]mesh.Face(nil), obj.Mesh.Faces...)
+		t.OriginalEdges = append([]mesh.Edge(nil), obj.Mesh.Edges...)
 	}
 
 	var centerSum rl.Vector3
@@ -295,6 +297,8 @@ func (t *EditTool) applyModal(ctx *engine.Context) {
 	t.ActiveOp = OpNone
 	t.ActiveAxis = AxisNone
 	t.OriginalVerts = nil
+	t.OriginalFaces = nil
+	t.OriginalEdges = nil
 	t.OriginalObjPos = nil
 	t.OriginalObjRot = nil
 	t.OriginalObjScal = nil
@@ -314,13 +318,22 @@ func (t *EditTool) cancelModal(ctx *engine.Context) {
 		}
 	} else if obj := ctx.ActiveObject(); obj != nil && t.OriginalVerts != nil {
 		obj.Mesh.Vertices = append([]mesh.Vertex(nil), t.OriginalVerts...)
-		obj.Mesh.RebuildEdges()
+		if t.OriginalFaces != nil {
+			obj.Mesh.Faces = append([]mesh.Face(nil), t.OriginalFaces...)
+		}
+		if t.OriginalEdges != nil {
+			obj.Mesh.Edges = append([]mesh.Edge(nil), t.OriginalEdges...)
+		} else {
+			obj.Mesh.RebuildEdges()
+		}
 		obj.Mesh.RecalculateNormals()
 		obj.IsDirty = true
 	}
 	t.ActiveOp = OpNone
 	t.ActiveAxis = AxisNone
 	t.OriginalVerts = nil
+	t.OriginalFaces = nil
+	t.OriginalEdges = nil
 	t.OriginalObjPos = nil
 	t.OriginalObjRot = nil
 	t.OriginalObjScal = nil
