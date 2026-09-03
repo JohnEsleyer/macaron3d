@@ -44,16 +44,12 @@ func Launch(targetDir string, tool Tool) {
 	be.SetBgColor(imgui.NewVec4(0.13, 0.14, 0.17, 1.0))
 	be.CreateWindow(tool.Name()+" — Macaron", 1360, 840)
 
-	// Disable ESC key from abruptly closing the application window
 	rl.SetExitKey(0)
-
 	vp := camera.New()
-	imgMgr := render.NewImagePlaneManager()
 
 	ctx := &Context{
 		Project:        proj,
 		Camera:         &vp,
-		ImagePlanes:    imgMgr,
 		HoveredFace:    -1,
 		HoveredVert:    -1,
 		ShowAxisUnits:  true,
@@ -137,7 +133,6 @@ func Launch(targetDir string, tool Tool) {
 			}
 		}
 
-		// Raycasting
 		ctx.RayHit = false
 		ctx.HoveredFace = -1
 		if obj := ctx.ActiveObject(); obj != nil && allow {
@@ -157,7 +152,6 @@ func Launch(targetDir string, tool Tool) {
 
 		rl.BeginMode3D(vp.Camera)
 		render.DrawStudioGrid(32, 1.0, ctx.ShowAxisUnits)
-		ctx.ImagePlanes.Draw3D()
 
 		viewDir := rl.Vector3Subtract(vp.Camera.Position, vp.Camera.Target)
 
@@ -171,12 +165,60 @@ func Launch(targetDir string, tool Tool) {
 				m := o.GetActiveMesh()
 				sel := o.ID == ctx.SelID
 
+				// 1. Double-Sided Textured Plane rendering (Image Planes as Mesh Objects)
+				if o.Material.HasTexture && o.Material.Texture.ID > 0 {
+					alpha := uint8(255)
+					if o.Material.Opacity > 0 {
+						alpha = uint8(o.Material.Opacity * 255.0)
+					}
+					tint := rl.NewColor(255, 255, 255, alpha)
+
+					rl.PushMatrix()
+					rl.Translatef(o.Position.X, o.Position.Y, o.Position.Z)
+					rl.Rotatef(o.Rotation.Y, 0, 1, 0)
+					rl.Rotatef(o.Rotation.X, 1, 0, 0)
+					rl.Rotatef(o.Rotation.Z, 0, 0, 1)
+
+					// Calculate scaled width/height from vertices
+					bb := m.GetBoundingBox()
+					w := (bb.Max.X - bb.Min.X) * o.Scale.X
+					h := (bb.Max.Y - bb.Min.Y) * o.Scale.Y
+					if w <= 0 {
+						w = 4.0 * o.Scale.X
+					}
+					if h <= 0 {
+						h = 4.0 * o.Scale.Y
+					}
+					hw := w * 0.5
+					hh := h * 0.5
+
+					rl.DrawTexturePro(
+						o.Material.Texture,
+						rl.NewRectangle(0, 0, float32(o.Material.Texture.Width), float32(o.Material.Texture.Height)),
+						rl.NewRectangle(-hw, -hh, w, h),
+						rl.Vector2{},
+						0,
+						tint,
+					)
+
+					// Selection border around textured plane
+					if sel {
+						borderCol := rl.NewColor(255, 215, 0, 240)
+						rl.DrawLine3D(rl.Vector3{X: -hw, Y: -hh}, rl.Vector3{X: hw, Y: -hh}, borderCol)
+						rl.DrawLine3D(rl.Vector3{X: hw, Y: -hh}, rl.Vector3{X: hw, Y: hh}, borderCol)
+						rl.DrawLine3D(rl.Vector3{X: hw, Y: hh}, rl.Vector3{X: -hw, Y: hh}, borderCol)
+						rl.DrawLine3D(rl.Vector3{X: -hw, Y: hh}, rl.Vector3{X: -hw, Y: -hh}, borderCol)
+					}
+					rl.PopMatrix()
+					continue
+				}
+
+				// 2. Standard Shaded Mesh rendering
 				if ctx.RenderMode == RenderModeDefault || ctx.RenderMode == RenderModeObject || ctx.RenderMode == RenderModeXRay {
 					for fi, f := range m.Faces {
 						if len(f.Indices) < 3 {
 							continue
 						}
-						// Face hover glow is strictly filtered by AllowFaceHover
 						isHov := ctx.AllowFaceHover && (ctx.RenderMode == RenderModeDefault) && sel && fi == ctx.HoveredFace
 						objSel := sel && ctx.RenderMode == RenderModeObject
 						col := render.StudioLighting(o.Material.Color, f.Normal, viewDir, isHov, objSel)
@@ -272,7 +314,7 @@ func Launch(targetDir string, tool Tool) {
 				imgui.TextDisabled(tool.Description())
 				imgui.Separator()
 
-				imgui.TextWrapped("Zen startup mode: Viewport panels are collapsible. Summon Outliner, Modifiers, Image Planes, and Inspector anytime from the 'Window' top menu.")
+				imgui.TextWrapped("Zen startup mode: Viewport panels are collapsible. Summon Outliner, Modifiers, Tool Settings, and Inspector anytime from the 'Window' top menu.")
 				imgui.Spacing()
 
 				imgui.Text("Specialized Keybindings & Modal Controls:")

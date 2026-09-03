@@ -61,15 +61,37 @@ type KnifePoint struct {
 	VertIdx  int
 }
 
+// KnifeConfig stores configurable toggles for Knife operation
+type KnifeConfig struct {
+	SingleFaceOnly   bool    // Only cut the hovered/interacted face (do not loop)
+	CutThrough       bool    // Slices occluded backfaces (like bandsaw)
+	SnapVertices     bool    // Magnetic vertex snap
+	SnapMidpoints    bool    // 50% midpoint snap
+	SnapIncrements   bool    // 25%, 50%, 75% edge increments
+	AngleConstraint  bool    // 15° / 45° / 90° angle lock
+	AllowLaserSlice  bool    // Click & drag plane bisect
+	SnapRadiusPixels float32 // Screen space snap radius
+}
+
+// PolyDrawConfig stores configurable options for PolyDraw
+type PolyDrawConfig struct {
+	SnapToGrid      bool
+	GridStep        float32
+	SnapToSurface   bool
+	AutoExtrude     bool
+	ExtrudeDistance float32
+}
+
 type EditTool struct {
 	Mode     SelectMode
 	ViewMode ViewMode
 
-	ShowTopBar      bool
-	ShowOutliner    bool
-	ShowInspector   bool
-	ShowModifiers   bool
-	ShowImagePlanes bool
+	ShowTopBar       bool
+	ShowOutliner     bool
+	ShowInspector    bool
+	ShowModifiers    bool
+	ShowImagePlanes  bool
+	ShowToolSettings bool
 
 	OutlinerSearch string
 
@@ -99,22 +121,23 @@ type EditTool struct {
 	OriginalObjRot  map[int]rl.Vector3
 	OriginalObjScal map[int]rl.Vector3
 
-	// Continuous Multi-Cut & Laser Knife Tool State
-	KnifeChain        []KnifePoint
-	KnifeCurPos       rl.Vector3
-	KnifeSnapType     SnapType
-	KnifeSnapInfo     string
-	KnifeSnapPercent  float32
-	KnifeCutThrough   bool
-	KnifeAngleLocked  bool
-	KnifeIsLaserDrag  bool
-	KnifeLaserStart   rl.Vector2
-	KnifeLaserEnd     rl.Vector2
-	KnifeEdgeCrossings []rl.Vector3
+	// Knife State & Config
+	Knife KnifeConfig
 
-	LoopCutLines   [][2]rl.Vector3
+	KnifeChain       []KnifePoint
+	KnifeCurPos      rl.Vector3
+	KnifeSnapType    SnapType
+	KnifeSnapInfo    string
+	KnifeSnapPercent float32
+	KnifeIsLaserDrag bool
+	KnifeLaserStart  rl.Vector2
+	KnifeLaserEnd    rl.Vector2
+
+	// PolyDraw State & Config
+	PolyDraw       PolyDrawConfig
 	PolyDrawPoints []rl.Vector3
-	PolyDrawPlaneY float32
+
+	LoopCutLines [][2]rl.Vector3
 
 	BannerMsg   string
 	BannerTimer float32

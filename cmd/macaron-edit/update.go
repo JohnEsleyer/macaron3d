@@ -37,16 +37,66 @@ func (t *EditTool) handleMouseWrapping() rl.Vector2 {
 	return wrapOffset
 }
 
+func (t *EditTool) getPolyDrawRayIntersection(ctx *engine.Context, mousePos rl.Vector2) rl.Vector3 {
+	cam := ctx.Camera.Camera
+	mouseRay := rl.GetMouseRay(mousePos, cam)
+
+	if t.PolyDraw.SnapToSurface && ctx.RayHit {
+		return ctx.HitPos
+	}
+
+	fwd := rl.Vector3Normalize(rl.Vector3Subtract(cam.Target, cam.Position))
+	absX := float32(math.Abs(float64(fwd.X)))
+	absY := float32(math.Abs(float64(fwd.Y)))
+	absZ := float32(math.Abs(float64(fwd.Z)))
+
+	var planeNorm rl.Vector3
+	var planePoint rl.Vector3
+
+	if absY > absX && absY > absZ {
+		planeNorm = rl.Vector3{Y: 1}
+		planePoint = rl.Vector3{Y: cam.Target.Y}
+	} else if absX > absY && absX > absZ {
+		planeNorm = rl.Vector3{X: 1}
+		planePoint = rl.Vector3{X: cam.Target.X}
+	} else if absZ > absX && absZ > absY {
+		planeNorm = rl.Vector3{Z: 1}
+		planePoint = rl.Vector3{Z: cam.Target.Z}
+	} else {
+		planeNorm = fwd
+		planePoint = cam.Target
+	}
+
+	denom := rl.Vector3DotProduct(planeNorm, mouseRay.Direction)
+	var hitPos rl.Vector3
+	if float32(math.Abs(float64(denom))) > 1e-5 {
+		tVal := rl.Vector3DotProduct(rl.Vector3Subtract(planePoint, mouseRay.Position), planeNorm) / denom
+		hitPos = rl.Vector3Add(mouseRay.Position, rl.Vector3Scale(mouseRay.Direction, tVal))
+	} else {
+		hitPos = rl.Vector3Add(mouseRay.Position, rl.Vector3Scale(mouseRay.Direction, 10.0))
+	}
+
+	if t.PolyDraw.SnapToGrid && t.PolyDraw.GridStep > 0 {
+		step := t.PolyDraw.GridStep
+		hitPos.X = float32(math.Round(float64(hitPos.X/step))) * step
+		hitPos.Y = float32(math.Round(float64(hitPos.Y/step))) * step
+		hitPos.Z = float32(math.Round(float64(hitPos.Z/step))) * step
+	}
+
+	return hitPos
+}
+
 func (t *EditTool) completePolyDraw(ctx *engine.Context) {
 	if len(t.PolyDrawPoints) < 3 {
 		t.PolyDrawPoints = nil
 		t.ActiveOp = OpNone
+		ctx.IsOperationBusy = false
 		t.showBanner("PolyDraw cancelled (needs at least 3 points)")
 		return
 	}
 
 	obj := ctx.ActiveObject()
-	if obj == nil {
+	if obj == nil || obj.Material.HasTexture {
 		ctx.AddObject("PolyMesh", mesh.Data{})
 		obj = ctx.ActiveObject()
 	}
@@ -66,8 +116,13 @@ func (t *EditTool) completePolyDraw(ctx *engine.Context) {
 	obj.Mesh.CreateFaceFromLoop(indices)
 	obj.Mesh.AutoGeneratePlanarUVs()
 	obj.Mesh.RecalculateNormals()
-	obj.IsDirty = true
 
+	if t.PolyDraw.AutoExtrude && t.PolyDraw.ExtrudeDistance > 0 {
+		newFaceIdx := len(obj.Mesh.Faces) - 1
+		obj.Mesh.ExtrudeFace(newFaceIdx, t.PolyDraw.ExtrudeDistance)
+	}
+
+	obj.IsDirty = true
 	t.ClearAllSelections()
 	t.SelectedObjects[obj.ID] = true
 	ctx.SelID = obj.ID
@@ -76,39 +131,9 @@ func (t *EditTool) completePolyDraw(ctx *engine.Context) {
 	t.showBanner("Created polygon face mesh!")
 	t.PolyDrawPoints = nil
 	t.ActiveOp = OpNone
+	ctx.IsOperationBusy = false
 }
 
-func (t *EditTool) getRayPlaneIntersection(ray rl.Ray, cam rl.Camera3D) rl.Vector3 {
-	camDir := rl.Vector3Normalize(rl.Vector3Subtract(cam.Target, cam.Position))
-	planeNormal := camDir
-	planePoint := cam.Target
-
-	absX := float32(math.Abs(float64(camDir.X)))
-	absY := float32(math.Abs(float64(camDir.Y)))
-	absZ := float32(math.Abs(float64(camDir.Z)))
-
-	if absY > absX && absY > absZ {
-		planeNormal = rl.Vector3{Y: 1}
-		planePoint = rl.Vector3{Y: t.PolyDrawPlaneY}
-	} else if absX > absY && absX > absZ {
-		planeNormal = rl.Vector3{X: 1}
-		planePoint = rl.Vector3{X: 0}
-	} else if absZ > absX && absZ > absY {
-		planeNormal = rl.Vector3{Z: 1}
-		planePoint = rl.Vector3{X: 0}
-	}
-
-	denom := rl.Vector3DotProduct(planeNormal, ray.Direction)
-	if float32(math.Abs(float64(denom))) > 1e-5 {
-		tVal := rl.Vector3DotProduct(rl.Vector3Subtract(planePoint, ray.Position), planeNormal) / denom
-		if tVal > 0 {
-			return rl.Vector3Add(ray.Position, rl.Vector3Scale(ray.Direction, tVal))
-		}
-	}
-	return rl.Vector3Add(ray.Position, rl.Vector3Scale(ray.Direction, 10.0))
-}
-
-// computeKnifeCursorAndSnaps calculates magnetic vertex/edge/midpoint snaps and angle constraints
 func (t *EditTool) computeKnifeCursorAndSnaps(ctx *engine.Context, mousePos rl.Vector2) (rl.Vector3, int, int) {
 	obj := ctx.ActiveObject()
 	t.KnifeSnapType = SnapNone
@@ -119,11 +144,15 @@ func (t *EditTool) computeKnifeCursorAndSnaps(ctx *engine.Context, mousePos rl.V
 	bestVert := -1
 	bestFace := ctx.HoveredFace
 	ctrl := rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl)
-	shift := rl.IsKeyDown(rl.KeyLeftShift) || rl.IsKeyDown(rl.KeyRightShift) || t.KnifeAngleLocked
+	shift := rl.IsKeyDown(rl.KeyLeftShift) || rl.IsKeyDown(rl.KeyRightShift) || t.Knife.AngleConstraint
 
-	// 1. Check Vertex Magnetic Snapping (< 22px)
-	if obj != nil {
-		bestDist := float32(22.0)
+	snapRad := t.Knife.SnapRadiusPixels
+	if snapRad <= 0 {
+		snapRad = 24.0
+	}
+
+	if t.Knife.SnapVertices && obj != nil {
+		bestDist := snapRad
 		for vi, v := range obj.Mesh.Vertices {
 			wp := obj.TransformPointWorld(v.Position, ctx.Objects)
 			sp := rl.GetWorldToScreen(wp, ctx.Camera.Camera)
@@ -138,9 +167,8 @@ func (t *EditTool) computeKnifeCursorAndSnaps(ctx *engine.Context, mousePos rl.V
 		}
 	}
 
-	// 2. Check Edge Magnetic & Midpoint Snapping (< 16px)
-	if t.KnifeSnapType == SnapNone && obj != nil {
-		bestEdgeDist := float32(16.0)
+	if t.KnifeSnapType == SnapNone && obj != nil && (t.Knife.SnapMidpoints || t.Knife.SnapIncrements) {
+		bestEdgeDist := snapRad * 0.75
 		for _, e := range obj.Mesh.Edges {
 			if e.V1 < len(obj.Mesh.Vertices) && e.V2 < len(obj.Mesh.Vertices) {
 				wp1 := obj.TransformPointWorld(obj.Mesh.Vertices[e.V1].Position, ctx.Objects)
@@ -158,13 +186,11 @@ func (t *EditTool) computeKnifeCursorAndSnaps(ctx *engine.Context, mousePos rl.V
 							bestEdgeDist = d
 							fac := tVal
 
-							// Midpoint Snap: within 8% of center OR holding Ctrl
-							if (fac >= 0.42 && fac <= 0.58) || (ctrl && fac >= 0.35 && fac <= 0.65) {
+							if t.Knife.SnapMidpoints && ((fac >= 0.42 && fac <= 0.58) || (ctrl && fac >= 0.35 && fac <= 0.65)) {
 								fac = 0.5
 								t.KnifeSnapType = SnapEdgeMidpoint
 								t.KnifeSnapInfo = "Midpoint (50.0%)"
-							} else if ctrl {
-								// Incremental snap (25%, 75%)
+							} else if t.Knife.SnapIncrements && ctrl {
 								if fac < 0.35 {
 									fac = 0.25
 								} else {
@@ -186,17 +212,14 @@ func (t *EditTool) computeKnifeCursorAndSnaps(ctx *engine.Context, mousePos rl.V
 		}
 	}
 
-	// 3. Fallback: Raycast hit on mesh face or screen-ray plane
 	if t.KnifeSnapType == SnapNone {
 		if ctx.RayHit {
 			bestPos = ctx.HitPos
 		} else {
-			mouseRay := rl.GetMouseRay(mousePos, ctx.Camera.Camera)
-			bestPos = t.getRayPlaneIntersection(mouseRay, ctx.Camera.Camera)
+			bestPos = t.getPolyDrawRayIntersection(ctx, mousePos)
 		}
 	}
 
-	// 4. Angle Constraint (15 / 45 / 90 degrees relative to previous point in screen space)
 	if shift && len(t.KnifeChain) > 0 {
 		lastP := t.KnifeChain[len(t.KnifeChain)-1].PosWorld
 		spPrev := rl.GetWorldToScreen(lastP, ctx.Camera.Camera)
@@ -210,12 +233,7 @@ func (t *EditTool) computeKnifeCursorAndSnaps(ctx *engine.Context, mousePos rl.V
 			X: spPrev.X + float32(math.Cos(float64(snapAngle)))*dist,
 			Y: spPrev.Y + float32(math.Sin(float64(snapAngle)))*dist,
 		}
-		mouseRay := rl.GetMouseRay(newSp, ctx.Camera.Camera)
-		if ctx.RayHit {
-			bestPos = ctx.HitPos
-		} else {
-			bestPos = t.getRayPlaneIntersection(mouseRay, ctx.Camera.Camera)
-		}
+		bestPos = t.getPolyDrawRayIntersection(ctx, newSp)
 	}
 
 	return bestPos, bestFace, bestVert
@@ -226,6 +244,7 @@ func (t *EditTool) commitKnifeChain(ctx *engine.Context) {
 	if obj == nil || len(t.KnifeChain) < 2 {
 		t.KnifeChain = nil
 		t.ActiveOp = OpNone
+		ctx.IsOperationBusy = false
 		t.showBanner("Knife: Cut cancelled (requires at least 2 points)")
 		return
 	}
@@ -248,7 +267,7 @@ func (t *EditTool) commitKnifeChain(ctx *engine.Context) {
 			if obj.Mesh.KnifeCut(targetFace, p1Local, p2Local) {
 				cutsMade++
 			}
-		} else {
+		} else if !t.Knife.SingleFaceOnly {
 			v1 := len(obj.Mesh.Vertices)
 			obj.Mesh.Vertices = append(obj.Mesh.Vertices, mesh.Vertex{Position: p1Local, Normal: rl.Vector3{Y: 1}})
 			v2 := len(obj.Mesh.Vertices)
@@ -263,15 +282,17 @@ func (t *EditTool) commitKnifeChain(ctx *engine.Context) {
 	obj.IsDirty = true
 	ctx.History.Save(ctx.Objects, ctx.SelID)
 
-	t.showBanner(fmt.Sprintf("Knife: Committed %d cuts successfully! [Space]", cutsMade))
+	t.showBanner(fmt.Sprintf("Knife: Committed %d cuts successfully!", cutsMade))
 	t.KnifeChain = nil
 	t.ActiveOp = OpNone
+	ctx.IsOperationBusy = false
 }
 
 func (t *EditTool) executeLaserSlice(ctx *engine.Context) {
 	obj := ctx.ActiveObject()
 	if obj == nil {
 		t.ActiveOp = OpNone
+		ctx.IsOperationBusy = false
 		return
 	}
 
@@ -279,7 +300,6 @@ func (t *EditTool) executeLaserSlice(ctx *engine.Context) {
 	ray1 := rl.GetMouseRay(t.KnifeLaserStart, cam)
 	ray2 := rl.GetMouseRay(t.KnifeLaserEnd, cam)
 
-	// Plane defined by camera center and the two laser rays
 	p1 := ray1.Position
 	p2 := rl.Vector3Add(ray1.Position, ray1.Direction)
 	p3 := rl.Vector3Add(ray2.Position, ray2.Direction)
@@ -293,7 +313,7 @@ func (t *EditTool) executeLaserSlice(ctx *engine.Context) {
 	localPlaneNorm := rl.Vector3Normalize(rl.Vector3Transform(worldPlaneNorm, rl.MatrixTranspose(obj.GetWorldMatrix(ctx.Objects))))
 
 	viewDir := rl.Vector3Subtract(cam.Position, cam.Target)
-	cuts := obj.Mesh.BisectPlane(localPlanePoint, localPlaneNorm, t.KnifeCutThrough, viewDir)
+	cuts := obj.Mesh.BisectPlane(localPlanePoint, localPlaneNorm, t.Knife.CutThrough, viewDir)
 
 	if cuts > 0 {
 		obj.IsDirty = true
@@ -306,6 +326,7 @@ func (t *EditTool) executeLaserSlice(ctx *engine.Context) {
 	t.KnifeChain = nil
 	t.ActiveOp = OpNone
 	t.KnifeIsLaserDrag = false
+	ctx.IsOperationBusy = false
 }
 
 func (t *EditTool) Update(ctx *engine.Context, dt float32) {
@@ -339,7 +360,8 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 	t.HoveredFace = -1
 	t.HoveredObj = -1
 
-	if allowUI {
+	// Hover detection: only when no modal op is running
+	if allowUI && t.ActiveOp == OpNone {
 		mousePos := rl.GetMousePosition()
 
 		if t.Mode == ModeObject || t.ViewMode == ViewObject {
@@ -366,7 +388,7 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 						t.HoveredVert = i
 					}
 				}
-			} else if t.Mode == ModeEdge || t.ActiveOp == OpLoopCut {
+			} else if t.Mode == ModeEdge {
 				bestDist := float32(20.0)
 				for i, e := range obj.Mesh.Edges {
 					if e.V1 < len(obj.Mesh.Vertices) && e.V2 < len(obj.Mesh.Vertices) {
@@ -395,7 +417,12 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 		}
 	}
 
-	if allowUI && (rl.IsKeyDown(rl.KeyLeftAlt) || rl.IsKeyDown(rl.KeyRightAlt)) && rl.IsKeyPressed(rl.KeyZ) {
+	ctrl := rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl)
+	alt := rl.IsKeyDown(rl.KeyLeftAlt) || rl.IsKeyDown(rl.KeyRightAlt)
+
+	// Explicit: Z without Ctrl/Alt = Wireframe toggle; Alt+Z = X-Ray toggle
+	// Ctrl+Z is handled by engine.go for Undo and must NOT toggle wireframe
+	if allowUI && alt && !ctrl && rl.IsKeyPressed(rl.KeyZ) {
 		if t.ViewMode == ViewXRay {
 			t.ViewMode = ViewEdit
 			t.showBanner("Shading: Solid Edit View")
@@ -403,7 +430,7 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 			t.ViewMode = ViewXRay
 			t.showBanner("Shading: X-Ray View")
 		}
-	} else if allowUI && rl.IsKeyPressed(rl.KeyZ) {
+	} else if allowUI && !ctrl && !alt && rl.IsKeyPressed(rl.KeyZ) {
 		if t.ViewMode == ViewWireframe {
 			t.ViewMode = ViewEdit
 			t.showBanner("Shading: Solid Edit View")
@@ -413,73 +440,66 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 		}
 	}
 
+	// ----------------------------------------------------
+	// 1. POLY DRAW (MUTUALLY EXCLUSIVE OPERATION)
+	// ----------------------------------------------------
 	if t.ActiveOp == OpPolyDraw {
+		t.IsDraggingBox = false
+		ctx.IsOperationBusy = true
+
 		if rl.IsMouseButtonPressed(rl.MouseButtonRight) || rl.IsKeyPressed(rl.KeyEscape) {
 			t.ActiveOp = OpNone
+			ctx.IsOperationBusy = false
 			t.PolyDrawPoints = nil
 			t.showBanner("Cancelled PolyDraw")
 			return
 		}
 
-		if allowUI && rl.IsMouseButtonPressed(rl.MouseButtonLeft) {
-			mouseRay := rl.GetMouseRay(rl.GetMousePosition(), ctx.Camera.Camera)
-			var clickPoint rl.Vector3
-			if ctx.RayHit {
-				clickPoint = ctx.HitPos
-			} else {
-				tVal := (t.PolyDrawPlaneY - mouseRay.Position.Y) / mouseRay.Direction.Y
-				if tVal > 0 {
-					clickPoint = rl.Vector3Add(mouseRay.Position, rl.Vector3Scale(mouseRay.Direction, tVal))
-				}
-			}
+		if rl.IsKeyPressed(rl.KeyBackspace) && len(t.PolyDrawPoints) > 0 {
+			t.PolyDrawPoints = t.PolyDrawPoints[:len(t.PolyDrawPoints)-1]
+			t.showBanner("PolyDraw: Removed last point")
+		}
 
+		if allowUI && rl.IsMouseButtonPressed(rl.MouseButtonLeft) {
+			clickPoint := t.getPolyDrawRayIntersection(ctx, rl.GetMousePosition())
 			if len(t.PolyDrawPoints) >= 3 && rl.Vector3Distance(clickPoint, t.PolyDrawPoints[0]) < 0.5 {
 				t.completePolyDraw(ctx)
 				return
 			}
-
 			t.PolyDrawPoints = append(t.PolyDrawPoints, clickPoint)
-			t.showBanner("PolyDraw: Click next vertex (or click start vertex / [Space] to create face)")
+			t.showBanner(fmt.Sprintf("PolyDraw: Point %d placed. [Space]=Complete, [Backspace]=Undo Point", len(t.PolyDrawPoints)))
 		}
-		if rl.IsKeyPressed(rl.KeySpace) {
+		if rl.IsKeyPressed(rl.KeySpace) || rl.IsKeyPressed(rl.KeyEnter) {
 			t.completePolyDraw(ctx)
 		}
 		return
 	}
 
-	// ==========================================
-	// ADVANCED KNIFE TOOL LOGIC
-	// ==========================================
+	// ----------------------------------------------------
+	// 2. KNIFE (MUTUALLY EXCLUSIVE OPERATION)
+	// ----------------------------------------------------
 	if t.ActiveOp == OpKnife {
+		t.IsDraggingBox = false
+		ctx.IsOperationBusy = true
+
 		if rl.IsMouseButtonPressed(rl.MouseButtonRight) || rl.IsKeyPressed(rl.KeyEscape) {
 			t.ActiveOp = OpNone
+			ctx.IsOperationBusy = false
 			t.KnifeChain = nil
 			t.KnifeIsLaserDrag = false
 			t.showBanner("Knife tool cancelled")
 			return
 		}
 
-		// Cut-Through Mode Toggle ('C')
 		if rl.IsKeyPressed(rl.KeyC) {
-			t.KnifeCutThrough = !t.KnifeCutThrough
-			if t.KnifeCutThrough {
-				t.showBanner("Knife: Cut-Through Mode ON (Front + Back bisect)")
+			t.Knife.CutThrough = !t.Knife.CutThrough
+			if t.Knife.CutThrough {
+				t.showBanner("Knife: Cut-Through ON (Front + Back)")
 			} else {
-				t.showBanner("Knife: Cut-Through Mode OFF (Visible faces only)")
+				t.showBanner("Knife: Cut-Through OFF (Visible faces only)")
 			}
 		}
 
-		// Angle Constraint Toggle ('A')
-		if rl.IsKeyPressed(rl.KeyA) {
-			t.KnifeAngleLocked = !t.KnifeAngleLocked
-			if t.KnifeAngleLocked {
-				t.showBanner("Knife: Angle Lock ON (45° / 90° increments)")
-			} else {
-				t.showBanner("Knife: Angle Lock OFF")
-			}
-		}
-
-		// Space or Enter: Commit multi-cut chain
 		if rl.IsKeyPressed(rl.KeySpace) || rl.IsKeyPressed(rl.KeyEnter) {
 			t.commitKnifeChain(ctx)
 			return
@@ -489,42 +509,45 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 		curPos, curFace, curVert := t.computeKnifeCursorAndSnaps(ctx, mousePos)
 		t.KnifeCurPos = curPos
 
-		// Laser drag start
-		if allowUI && rl.IsMouseButtonPressed(rl.MouseButtonLeft) && len(t.KnifeChain) == 0 {
-			t.KnifeLaserStart = mousePos
-			t.KnifeLaserEnd = mousePos
-			t.KnifeIsLaserDrag = false
-		}
-
-		// Laser drag track
-		if allowUI && rl.IsMouseButtonDown(rl.MouseButtonLeft) && len(t.KnifeChain) == 0 {
-			t.KnifeLaserEnd = mousePos
-			if rl.Vector2Distance(t.KnifeLaserStart, t.KnifeLaserEnd) > 18.0 {
-				t.KnifeIsLaserDrag = true
+		if t.Knife.AllowLaserSlice {
+			if allowUI && rl.IsMouseButtonPressed(rl.MouseButtonLeft) && len(t.KnifeChain) == 0 {
+				t.KnifeLaserStart = mousePos
+				t.KnifeLaserEnd = mousePos
+				t.KnifeIsLaserDrag = false
+			}
+			if allowUI && rl.IsMouseButtonDown(rl.MouseButtonLeft) && len(t.KnifeChain) == 0 {
+				t.KnifeLaserEnd = mousePos
+				if rl.Vector2Distance(t.KnifeLaserStart, t.KnifeLaserEnd) > 18.0 {
+					t.KnifeIsLaserDrag = true
+				}
+			}
+			if allowUI && rl.IsMouseButtonReleased(rl.MouseButtonLeft) && t.KnifeIsLaserDrag {
+				t.executeLaserSlice(ctx)
+				return
 			}
 		}
 
-		// Laser drag release -> Execute Laser Bisect
-		if allowUI && rl.IsMouseButtonReleased(rl.MouseButtonLeft) && t.KnifeIsLaserDrag {
-			t.executeLaserSlice(ctx)
-			return
-		}
-
-		// Single Click -> Add point to continuous knife chain
 		if allowUI && rl.IsMouseButtonReleased(rl.MouseButtonLeft) && !t.KnifeIsLaserDrag {
 			t.KnifeChain = append(t.KnifeChain, KnifePoint{
 				PosWorld: curPos,
 				FaceIdx:  curFace,
 				VertIdx:  curVert,
 			})
-			t.showBanner(fmt.Sprintf("Knife: Added point %d. Press [Space]/[Enter] to commit, [C] Cut-Through", len(t.KnifeChain)))
+			t.showBanner(fmt.Sprintf("Knife: Point %d placed. [Space]=Commit, [C]=Cut-Through", len(t.KnifeChain)))
 		}
 		return
 	}
 
+	// ----------------------------------------------------
+	// 3. LOOP CUT (MUTUALLY EXCLUSIVE OPERATION)
+	// ----------------------------------------------------
 	if t.ActiveOp == OpLoopCut {
+		t.IsDraggingBox = false
+		ctx.IsOperationBusy = true
+
 		if rl.IsMouseButtonPressed(rl.MouseButtonRight) || rl.IsKeyPressed(rl.KeyEscape) {
 			t.ActiveOp = OpNone
+			ctx.IsOperationBusy = false
 			t.LoopCutLines = nil
 			t.showBanner("Loop Cut cancelled")
 			return
@@ -544,6 +567,7 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 						t.showBanner("Loop cut applied across face ring")
 					}
 					t.ActiveOp = OpNone
+					ctx.IsOperationBusy = false
 					return
 				}
 				t.LoopCutLines = [][2]rl.Vector3{{p1, p2}}
@@ -552,7 +576,14 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 		return
 	}
 
+	// ----------------------------------------------------
+	// 4. MODAL TRANSFORMS: GRAB, ROTATE, SCALE, EXTRUDE, INSET
+	// ----------------------------------------------------
 	if t.ActiveOp != OpNone {
+		// Disable box selection while transforming
+		t.IsDraggingBox = false
+		ctx.IsOperationBusy = true
+
 		wrapOff := t.handleMouseWrapping()
 		t.AccumDelta = rl.Vector2Add(t.AccumDelta, wrapOff)
 
@@ -581,20 +612,24 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 		return
 	}
 
-	if rl.IsKeyPressed(rl.KeyOne) {
+	// Mode switching (only when fully idle)
+	if rl.IsKeyPressed(rl.KeyOne) && !ctrl && !alt {
 		t.SetSelectionMode(ModeObject)
 		t.showBanner("Mode: Object Mode [1]")
-	} else if rl.IsKeyPressed(rl.KeyTwo) {
+	} else if rl.IsKeyPressed(rl.KeyTwo) && !ctrl && !alt {
 		t.SetSelectionMode(ModeVertex)
 		t.showBanner("Mode: Vertex Mode [2]")
-	} else if rl.IsKeyPressed(rl.KeyThree) {
+	} else if rl.IsKeyPressed(rl.KeyThree) && !ctrl && !alt {
 		t.SetSelectionMode(ModeEdge)
 		t.showBanner("Mode: Edge Mode [3]")
-	} else if rl.IsKeyPressed(rl.KeyFour) {
+	} else if rl.IsKeyPressed(rl.KeyFour) && !ctrl && !alt {
 		t.SetSelectionMode(ModeFace)
 		t.showBanner("Mode: Face Mode [4]")
 	}
 
+	// ----------------------------------------------------
+	// BOX SELECTION & CLICK PICKING (only when idle)
+	// ----------------------------------------------------
 	mousePos := rl.GetMousePosition()
 	isAlt := rl.IsKeyDown(rl.KeyLeftAlt) || rl.IsKeyDown(rl.KeyRightAlt)
 
@@ -611,7 +646,7 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 		}
 	}
 
-	if rl.IsMouseButtonReleased(rl.MouseButtonLeft) && !isAlt {
+	if rl.IsMouseButtonReleased(rl.MouseButtonLeft) && !isAlt && t.ActiveOp == OpNone {
 		shift := rl.IsKeyDown(rl.KeyLeftShift) || rl.IsKeyDown(rl.KeyRightShift)
 		if t.IsDraggingBox {
 			t.executeBoxSelection(ctx, shift)
@@ -691,70 +726,75 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 		}
 	}
 
-	ctrl := rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl)
-
-	if rl.IsKeyPressed(rl.KeyG) {
-		if t.hasSelection(ctx) {
-			t.startModal(ctx, OpGrab)
-			t.showBanner("Grab: [1]=X [2]=Y [3]=Z axis. Shift=Fine, Ctrl=Snap")
-		}
-	}
-	if rl.IsKeyPressed(rl.KeyR) && !ctrl {
-		if t.hasSelection(ctx) {
-			t.startModal(ctx, OpRotate)
-			t.showBanner("Rotate: [1]=X [2]=Y [3]=Z axis. Shift=Fine, Ctrl=Snap")
-		}
-	}
-	if rl.IsKeyPressed(rl.KeyS) {
-		if t.hasSelection(ctx) {
-			t.startModal(ctx, OpScale)
-			t.showBanner("Scale: [1]=X [2]=Y [3]=Z axis. Shift=Fine, Ctrl=Snap")
-		}
-	}
-	if rl.IsKeyPressed(rl.KeyD) {
-		t.duplicateSelection(ctx)
-	}
-	if ctrl && rl.IsKeyPressed(rl.KeyR) {
-		t.ActiveOp = OpLoopCut
-		t.showBanner("Loop Cut Mode: Hover edge ring & Click to apply")
-	}
-	if rl.IsKeyPressed(rl.KeyK) {
-		t.ActiveOp = OpKnife
-		t.KnifeChain = nil
-		t.KnifeIsLaserDrag = false
-		t.showBanner("Knife Mode: Click chain points (or Drag to Laser Slice) | [Space]=Commit [C]=Cut-Through")
-	}
-	if ctrl && rl.IsKeyPressed(rl.KeyJ) {
-		t.joinSelectedObjects(ctx)
-	}
-	if rl.IsKeyPressed(rl.KeyP) {
-		t.separateSelection(ctx)
-	}
-	if rl.IsKeyPressed(rl.KeyE) && t.Mode == ModeFace && len(t.SelectedFaces) > 0 && obj != nil {
-		newFaces := make(map[int]bool)
-		for fi := range t.SelectedFaces {
-			if nfi := obj.Mesh.ExtrudeFace(fi, 0.0); nfi != -1 {
-				newFaces[nfi] = true
+	// ----------------------------------------------------
+	// NEW OPERATION GATEWAY (strictly idle only)
+	// ----------------------------------------------------
+	if t.ActiveOp == OpNone && !t.IsDraggingBox {
+		if rl.IsKeyPressed(rl.KeyG) && !ctrl && !alt {
+			if t.hasSelection(ctx) {
+				t.startModal(ctx, OpGrab)
+				t.showBanner("Grab: [1]=X [2]=Y [3]=Z axis. Shift=Fine, Ctrl=Snap")
 			}
 		}
-		t.SelectedFaces = newFaces
-		obj.IsDirty = true
-		t.startModal(ctx, OpExtrude)
-		t.showBanner("Extrude: Drag mouse. Shift=Fine, Ctrl=Snap")
-	}
-	if rl.IsKeyPressed(rl.KeyI) && t.Mode == ModeFace && len(t.SelectedFaces) > 0 && obj != nil {
-		newFaces := make(map[int]bool)
-		for fi := range t.SelectedFaces {
-			if nfi := obj.Mesh.InsetFace(fi, 0.0); nfi != -1 {
-				newFaces[nfi] = true
+		if rl.IsKeyPressed(rl.KeyR) && !ctrl && !alt {
+			if t.hasSelection(ctx) {
+				t.startModal(ctx, OpRotate)
+				t.showBanner("Rotate: [1]=X [2]=Y [3]=Z axis. Shift=Fine, Ctrl=Snap")
 			}
 		}
-		t.SelectedFaces = newFaces
-		obj.IsDirty = true
-		t.startModal(ctx, OpInset)
-		t.showBanner("Inset: Drag mouse. Shift=Fine, Ctrl=Snap")
-	}
-	if rl.IsKeyPressed(rl.KeyX) || rl.IsKeyPressed(rl.KeyDelete) {
-		t.deleteSelection(ctx)
+		if rl.IsKeyPressed(rl.KeyS) && !ctrl && !alt {
+			if t.hasSelection(ctx) {
+				t.startModal(ctx, OpScale)
+				t.showBanner("Scale: [1]=X [2]=Y [3]=Z axis. Shift=Fine, Ctrl=Snap")
+			}
+		}
+		if rl.IsKeyPressed(rl.KeyD) && !ctrl && !alt {
+			t.duplicateSelection(ctx)
+		}
+		if ctrl && rl.IsKeyPressed(rl.KeyR) {
+			t.ActiveOp = OpLoopCut
+			ctx.IsOperationBusy = true
+			t.showBanner("Loop Cut Mode: Hover edge ring & Click to apply")
+		}
+		if rl.IsKeyPressed(rl.KeyK) && !ctrl && !alt {
+			t.ActiveOp = OpKnife
+			ctx.IsOperationBusy = true
+			t.KnifeChain = nil
+			t.KnifeIsLaserDrag = false
+			t.showBanner("Knife Mode: Click chain points (or Drag to Laser Slice) | [Space]=Commit")
+		}
+		if ctrl && rl.IsKeyPressed(rl.KeyJ) {
+			t.joinSelectedObjects(ctx)
+		}
+		if rl.IsKeyPressed(rl.KeyP) && !ctrl && !alt {
+			t.separateSelection(ctx)
+		}
+		if rl.IsKeyPressed(rl.KeyE) && !ctrl && !alt && t.Mode == ModeFace && len(t.SelectedFaces) > 0 && obj != nil {
+			newFaces := make(map[int]bool)
+			for fi := range t.SelectedFaces {
+				if nfi := obj.Mesh.ExtrudeFace(fi, 0.0); nfi != -1 {
+					newFaces[nfi] = true
+				}
+			}
+			t.SelectedFaces = newFaces
+			obj.IsDirty = true
+			t.startModal(ctx, OpExtrude)
+			t.showBanner("Extrude: Drag mouse. Shift=Fine, Ctrl=Snap")
+		}
+		if rl.IsKeyPressed(rl.KeyI) && !ctrl && !alt && t.Mode == ModeFace && len(t.SelectedFaces) > 0 && obj != nil {
+			newFaces := make(map[int]bool)
+			for fi := range t.SelectedFaces {
+				if nfi := obj.Mesh.InsetFace(fi, 0.0); nfi != -1 {
+					newFaces[nfi] = true
+				}
+			}
+			t.SelectedFaces = newFaces
+			obj.IsDirty = true
+			t.startModal(ctx, OpInset)
+			t.showBanner("Inset: Drag mouse. Shift=Fine, Ctrl=Snap")
+		}
+		if (rl.IsKeyPressed(rl.KeyX) || rl.IsKeyPressed(rl.KeyDelete)) && !ctrl && !alt {
+			t.deleteSelection(ctx)
+		}
 	}
 }

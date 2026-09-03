@@ -14,8 +14,7 @@ func (t *EditTool) Shortcuts() []engine.ShortcutHelp {
 		{Key: "K", Description: "Knife: Multi-cut chain (Click points -> [Space] to commit). Drag to Laser Slice"},
 		{Key: "Ctrl (in Knife)", Description: "Snap to Edge Midpoint (50%) and 25%/75% increments"},
 		{Key: "C (in Knife)", Description: "Toggle Cut-Through mode (bisect front + back faces)"},
-		{Key: "A / Shift (Knife)", Description: "Toggle Angle Constraint (lock cut to 15°/45°/90°)"},
-		{Key: "Space / Enter", Description: "Commit Knife cut chain or PolyDraw face"},
+		{Key: "PolyDraw", Description: "Click points in any view plane. [Space]=Close face, [Backspace]=Undo point"},
 		{Key: "G / R / S", Description: "Grab / Rotate / Scale (In modal: [1]=X, [2]=Y, [3]=Z axis)"},
 		{Key: "Alt + Z", Description: "Toggle X-Ray translucent shading"},
 		{Key: "Z", Description: "Toggle Wireframe / Solid shading"},
@@ -39,6 +38,28 @@ func (t *EditTool) Init(ctx *engine.Context) error {
 	t.ShowInspector = false
 	t.ShowModifiers = false
 	t.ShowImagePlanes = false
+	t.ShowToolSettings = false
+
+	// Default Knife Configuration
+	t.Knife = KnifeConfig{
+		SingleFaceOnly:   false,
+		CutThrough:       false,
+		SnapVertices:     true,
+		SnapMidpoints:    true,
+		SnapIncrements:   true,
+		AngleConstraint:  false,
+		AllowLaserSlice:  true,
+		SnapRadiusPixels: 24.0,
+	}
+
+	// Default PolyDraw Configuration
+	t.PolyDraw = PolyDrawConfig{
+		SnapToGrid:      false,
+		GridStep:        1.0,
+		SnapToSurface:   true,
+		AutoExtrude:     false,
+		ExtrudeDistance: 1.0,
+	}
 
 	t.HoveredVert = -1
 	t.HoveredEdge = -1

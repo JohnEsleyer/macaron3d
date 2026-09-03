@@ -1,6 +1,8 @@
 package mesh
 
-import rl "github.com/gen2brain/raylib-go/raylib"
+import (
+	rl "github.com/gen2brain/raylib-go/raylib"
+)
 
 type ModifierItem interface {
 	ID() string
@@ -13,27 +15,32 @@ type ModifierItem interface {
 	Clone() ModifierItem
 }
 
-type Object struct {
-	ID         int
-	Name       string
-	ParentID   int
-	Position   rl.Vector3
-	Rotation   rl.Vector3
-	Scale      rl.Vector3
-	Visible    bool
-	Selectable bool
-	Wireframe  bool
-	Mesh       Data
-	DerivedMesh Data
-	Modifiers  []ModifierItem
-	IsDirty    bool
-	Material   Material
+type Material struct {
+	Color       [4]float32
+	Roughness   float32
+	Metallic    float32
+	Texture     rl.Texture2D
+	HasTexture  bool
+	TexturePath string
+	Opacity     float32
+	DoubleSided bool
 }
 
-type Material struct {
-	Color     [4]float32
-	Roughness float32
-	Metallic  float32
+type Object struct {
+	ID          int
+	Name        string
+	ParentID    int
+	Position    rl.Vector3
+	Rotation    rl.Vector3
+	Scale       rl.Vector3
+	Visible     bool
+	Selectable  bool
+	Wireframe   bool
+	Mesh        Data
+	DerivedMesh Data
+	Modifiers   []ModifierItem
+	IsDirty     bool
+	Material    Material
 }
 
 func (o *Object) EvaluateModifiers() {
@@ -108,7 +115,6 @@ func (o *Object) Raycast(ray rl.Ray) (hit bool, dist float32, faceIdx int) {
 				best = c.Distance
 				hitIdx = i
 			}
-			// Test backface (reversed winding)
 			c2 := rl.GetRayCollisionTriangle(ray, p0, p2, p1)
 			if c2.Hit && c2.Distance < best {
 				best = c2.Distance

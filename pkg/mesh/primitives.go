@@ -6,6 +6,25 @@ import (
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
 
+// TexturedPlane creates a 3D rectangular plane mesh with 0..1 UV coordinates
+func TexturedPlane(width, height float32) Data {
+	hw := width * 0.5
+	hh := height * 0.5
+	verts := []Vertex{
+		{Position: rl.Vector3{X: -hw, Y: -hh, Z: 0}, Normal: rl.Vector3{Z: 1}, UV: rl.Vector2{X: 0, Y: 1}},
+		{Position: rl.Vector3{X: hw, Y: -hh, Z: 0}, Normal: rl.Vector3{Z: 1}, UV: rl.Vector2{X: 1, Y: 1}},
+		{Position: rl.Vector3{X: hw, Y: hh, Z: 0}, Normal: rl.Vector3{Z: 1}, UV: rl.Vector2{X: 1, Y: 0}},
+		{Position: rl.Vector3{X: -hw, Y: hh, Z: 0}, Normal: rl.Vector3{Z: 1}, UV: rl.Vector2{X: 0, Y: 0}},
+	}
+	quadUVs := []rl.Vector2{{X: 0, Y: 1}, {X: 1, Y: 1}, {X: 1, Y: 0}, {X: 0, Y: 0}}
+	faces := []Face{
+		{Indices: []int{0, 1, 2, 3}, UVs: quadUVs, Normal: rl.Vector3{Z: 1}},
+	}
+	m := Data{Vertices: verts, Faces: faces}
+	m.RebuildEdges()
+	return m
+}
+
 func Cube(size float32) Data {
 	hs := size / 2
 	verts := []Vertex{

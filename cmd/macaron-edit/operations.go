@@ -33,8 +33,11 @@ func (t *EditTool) importImagePlaneFile(ctx *engine.Context, srcPath string) {
 		}
 	}
 
-	ctx.ImagePlanes.SummonImage(destPath, rl.Vector3{Y: 1.5})
-	t.showBanner("Imported 3D Image Plane: " + filepath.Base(destPath))
+	tex := rl.LoadTexture(destPath)
+	if tex.ID > 0 {
+		ctx.AddTexturedPlane(filepath.Base(destPath), tex, destPath, rl.Vector3{Y: 1.5})
+		t.showBanner("Imported 3D Image Plane: " + filepath.Base(destPath))
+	}
 }
 
 func (t *EditTool) duplicateSelection(ctx *engine.Context) {

@@ -10,7 +10,12 @@ import (
 )
 
 func (t *EditTool) startModal(ctx *engine.Context, op ModalOp) {
+	// Cancel any ongoing drag selection
+	t.IsDraggingBox = false
+
 	t.ActiveOp = op
+	ctx.IsOperationBusy = true
+
 	t.ActiveAxis = AxisNone
 	t.InitialMouse = rl.GetMousePosition()
 	t.AccumDelta = rl.Vector2{}
@@ -294,7 +299,11 @@ func (t *EditTool) applyModal(ctx *engine.Context) {
 		obj.IsDirty = true
 	}
 	ctx.History.Save(ctx.Objects, ctx.SelID)
+
 	t.ActiveOp = OpNone
+	ctx.IsOperationBusy = false
+	t.IsDraggingBox = false
+
 	t.ActiveAxis = AxisNone
 	t.OriginalVerts = nil
 	t.OriginalFaces = nil
@@ -329,7 +338,11 @@ func (t *EditTool) cancelModal(ctx *engine.Context) {
 		obj.Mesh.RecalculateNormals()
 		obj.IsDirty = true
 	}
+
 	t.ActiveOp = OpNone
+	ctx.IsOperationBusy = false
+	t.IsDraggingBox = false
+
 	t.ActiveAxis = AxisNone
 	t.OriginalVerts = nil
 	t.OriginalFaces = nil
