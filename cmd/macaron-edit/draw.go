@@ -284,7 +284,7 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 
 	if t.ShowTopBar {
 		imgui.SetNextWindowPosV(imgui.NewVec2(10, 35), imgui.CondFirstUseEver, imgui.NewVec2(0, 0))
-		imgui.SetNextWindowSizeV(imgui.NewVec2(640, 95), imgui.CondFirstUseEver)
+		imgui.SetNextWindowSizeV(imgui.NewVec2(780, 95), imgui.CondFirstUseEver)
 		if imgui.BeginV("Controls##topbar", &t.ShowTopBar, imgui.WindowFlagsHorizontalScrollbar) {
 			modes := []string{"[1] Object Mode", "[2] Vertex Mode", "[3] Edge Mode", "[4] Face Mode"}
 			curMode := int32(t.Mode)
@@ -343,6 +343,10 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 				} else {
 					t.showBanner("Busy: finish or cancel current operation first (Esc)")
 				}
+			}
+			imgui.SameLine()
+			if imgui.Button("Save Project [Ctrl+S]") {
+				t.saveProject(ctx)
 			}
 		}
 		imgui.End()
@@ -613,6 +617,10 @@ func (t *EditTool) DrawUI(ctx *engine.Context) {
 				}
 				if imgui.Checkbox("Double-Sided", &o.Material.DoubleSided) {
 					o.IsDirty = true
+				}
+				imgui.Separator()
+				if imgui.Button("Save Project [Ctrl+S]") {
+					t.saveProject(ctx)
 				}
 			} else {
 				imgui.TextDisabled("No active object selected")

@@ -1,6 +1,9 @@
 package main
 
 import (
+	"fmt"
+	"path/filepath"
+
 	"macaron/pkg/engine"
 	"macaron/pkg/mesh"
 )
@@ -10,6 +13,7 @@ func (t *EditTool) Description() string { return "Polygonal modeling, non-destru
 
 func (t *EditTool) Shortcuts() []engine.ShortcutHelp {
 	return []engine.ShortcutHelp{
+		{Key: "Ctrl + S", Description: "Save project geometry (mesh.obj) and materials (macaron.json)"},
 		{Key: "1 / 2 / 3 / 4", Description: "Switch Mode: 1=Object, 2=Vertex, 3=Edge, 4=Face"},
 		{Key: "K", Description: "Knife: Multi-cut chain (Click points -> [Space] to commit). Drag to Laser Slice"},
 		{Key: "Ctrl (in Knife)", Description: "Snap to Edge Midpoint (50%) and 25%/75% increments"},
@@ -87,7 +91,28 @@ func (t *EditTool) Init(ctx *engine.Context) error {
 	return nil
 }
 
-func (t *EditTool) OnSave(_ *engine.Context) error { return nil }
+func (t *EditTool) OnSave(ctx *engine.Context) error {
+	return t.saveProject(ctx)
+}
+
+func (t *EditTool) saveProject(ctx *engine.Context) error {
+	if t.ActiveOp != OpNone {
+		t.showBanner("Cannot save: finish or cancel operation first (Esc)")
+		return fmt.Errorf("operation in progress")
+	}
+	if err := ctx.SaveProject(); err != nil {
+		t.showBanner("Save failed: " + err.Error())
+		ctx.SetStatus("Save failed: " + err.Error())
+		return err
+	}
+	name := "mesh.obj"
+	if ctx.Project != nil && ctx.Project.MeshPath != "" {
+		name = filepath.Base(ctx.Project.MeshPath)
+	}
+	t.showBanner(fmt.Sprintf("Saved project: %s (%d object(s))", name, len(ctx.Objects)))
+	ctx.SetStatus(fmt.Sprintf("Saved project to %s", ctx.Project.MeshPath))
+	return nil
+}
 
 func (t *EditTool) showBanner(msg string) {
 	t.BannerMsg = msg

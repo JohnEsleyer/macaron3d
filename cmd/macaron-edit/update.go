@@ -442,6 +442,11 @@ func (t *EditTool) Update(ctx *engine.Context, dt float32) {
 	ctrl := rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl)
 	alt := rl.IsKeyDown(rl.KeyLeftAlt) || rl.IsKeyDown(rl.KeyRightAlt)
 
+	// Explicit chord: Ctrl+S saves the project (mesh.obj and macaron.json).
+	if allowUI && !ctx.WasShortcutConsumed() && ctrl && !alt && rl.IsKeyPressed(rl.KeyS) {
+		t.saveProject(ctx)
+	}
+
 	// Shading toggles. The engine consumes Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y
 	// for Undo/Redo before tools run; skip bare-key handling that frame so
 	// Ctrl+Z can never also toggle wireframe. Bare Z requires NO modifiers

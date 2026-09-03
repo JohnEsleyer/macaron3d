@@ -1,10 +1,13 @@
 package engine
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"macaron/pkg/camera"
+	"macaron/pkg/io"
 	"macaron/pkg/mesh"
 	"macaron/pkg/project"
 	"macaron/pkg/undo"
@@ -42,6 +45,9 @@ type Context struct {
 	RenderMode RenderMode
 
 	History undo.Stack
+
+	// LastUndoTag carries tool-specific metadata from the last undo/redo step.
+	LastUndoTag any
 
 	// Shared per-project texture cache. Initialized by Launch; tools
 	// resolve project-relative texture paths through it so every tool
@@ -355,6 +361,50 @@ func (c *Context) SyncMaterialsToManifest() {
 		}
 	}
 	c.Project.Manifest.Materials = mats
+}
+
+// SaveProject writes the active scene to the project's mesh.obj and
+// updates macaron.json with current material assignments.
+func (c *Context) SaveProject() error {
+	if c.Project == nil {
+		return fmt.Errorf("no project loaded")
+	}
+	c.SyncMaterialsToManifest()
+	if err := c.Project.Save(); err != nil {
+		return fmt.Errorf("failed to save manifest: %w", err)
+	}
+	if c.Project.MeshPath != "" {
+		dir := filepath.Dir(c.Project.MeshPath)
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return fmt.Errorf("failed to create mesh directory: %w", err)
+		}
+		if err := io.ExportOBJ(c.Project.MeshPath, c.Objects); err != nil {
+			return fmt.Errorf("failed to export mesh: %w", err)
+		}
+	}
+	return nil
+}
+
+func (c *Context) Undo() bool {
+	if state, ok := c.History.Undo(); ok {
+		c.Objects = state.Objects
+		c.SelID = state.SelID
+		c.LastUndoTag = state.Tag
+		c.SetStatus("Undo")
+		return true
+	}
+	return false
+}
+
+func (c *Context) Redo() bool {
+	if state, ok := c.History.Redo(); ok {
+		c.Objects = state.Objects
+		c.SelID = state.SelID
+		c.LastUndoTag = state.Tag
+		c.SetStatus("Redo")
+		return true
+	}
+	return false
 }
 
 func (c *Context) SetStatus(s string) { c.StatusMsg = s; c.StatusTimer = 3 }

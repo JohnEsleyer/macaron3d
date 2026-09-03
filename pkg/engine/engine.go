@@ -102,25 +102,16 @@ func Launch(targetDir string, tool Tool) {
 			if ctrl && rl.IsKeyPressed(rl.KeyZ) {
 				ctx.ConsumeShortcut()
 				if shift {
-					if state, ok := ctx.History.Redo(); ok {
-						ctx.Objects = state.Objects
-						ctx.SelID = state.SelID
-						ctx.SetStatus("Redo")
-					}
+					ctx.Redo()
 				} else {
-					if state, ok := ctx.History.Undo(); ok {
-						ctx.Objects = state.Objects
-						ctx.SelID = state.SelID
-						ctx.SetStatus("Undo")
-					}
+					ctx.Undo()
 				}
 			} else if ctrl && rl.IsKeyPressed(rl.KeyY) {
 				ctx.ConsumeShortcut()
-				if state, ok := ctx.History.Redo(); ok {
-					ctx.Objects = state.Objects
-					ctx.SelID = state.SelID
-					ctx.SetStatus("Redo")
-				}
+				ctx.Redo()
+			} else if ctrl && !shift && rl.IsKeyPressed(rl.KeyS) {
+				ctx.ConsumeShortcut()
+				_ = tool.OnSave(ctx)
 			}
 
 			if rl.IsKeyPressed(rl.KeyKp1) {
@@ -272,6 +263,12 @@ func Launch(targetDir string, tool Tool) {
 		}
 
 		if imgui.BeginMainMenuBar() {
+			if imgui.BeginMenu("File") {
+				if imgui.MenuItemBool("Save Project (Ctrl+S)") {
+					_ = tool.OnSave(ctx)
+				}
+				imgui.EndMenu()
+			}
 			if imgui.BeginMenu("View") {
 				if imgui.MenuItemBoolPtr("Orthographic (Numpad 5)", "", &vp.IsOrtho) {
 					vp.Update()
