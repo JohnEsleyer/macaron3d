@@ -1,0 +1,119 @@
+{
+  "Scene Header": {
+    "prefix": "scene",
+    "body": [
+      "scene \"${1:MyScene}\" {",
+      "    grid: ${2|true,false|}",
+      "}",
+      "$0"
+    ],
+    "description": "Define a Macaron scene block"
+  },
+  "Camera": {
+    "prefix": "camera",
+    "body": [
+      "camera {",
+      "    pos: [${1:6}, ${2:4}, ${3:7}]",
+      "    target: [${4:0}, ${5:1}, ${6:0}]",
+      "    fov: ${7:45}",
+      "}",
+      "$0"
+    ],
+    "description": "Place the scene camera"
+  },
+  "Material": {
+    "prefix": "mat",
+    "body": [
+      "mat ${1:my_mat} {",
+      "    color: #${2:5ea3ff}",
+      "    roughness: ${3:0.4}",
+      "    ${4:metallic: 0.1}",
+      "}"
+    ],
+    "description": "Create a material"
+  },
+  "Object": {
+    "prefix": "obj",
+    "body": [
+      "obj \"${1:Part}\" = ${2|box(1, 1, 1),cube(1),sphere(0.5, rings: 12, segments: 16),cylinder(0.4, 2, segments: 16),cone(0.5, 1.5, segments: 16)|} {",
+      "    at: [${3:0}, ${4:0.5}, ${5:0}]",
+      "    material: ${6:my_mat}",
+      "    $0",
+      "}"
+    ],
+    "description": "Create a 3D object"
+  },
+  "Group": {
+    "prefix": "group",
+    "body": [
+      "group \"${1:Assembly}\" {",
+      "    at: [${2:0}, ${3:0}, ${4:0}]",
+      "    rot: [${5:0}, ${6:0}, ${7:0}]",
+      "",
+      "    child \"${8:Part}\" = ${9:box(1, 1, 1)} {",
+      "        at: [0, 0, 0]",
+      "    }",
+      "    $0",
+      "}"
+    ],
+    "description": "Create a transform group with a child object"
+  },
+  "For Loop": {
+    "prefix": "for",
+    "body": [
+      "for ${1:i} in ${2:0..8} {",
+      "    $0",
+      "}"
+    ],
+    "description": "Procedural loop"
+  },
+  "Function": {
+    "prefix": "fn",
+    "body": [
+      "fn ${1:name}(${2:arg}) {",
+      "    $0",
+      "    return ${3:value}",
+      "}"
+    ],
+    "description": "Define a reusable scene function"
+  },
+  "If Block": {
+    "prefix": "if",
+    "body": [
+      "if ${1:condition} {",
+      "    $0",
+      "} else {",
+      "    ",
+      "}"
+    ],
+    "description": "Conditional scene generation"
+  },
+  "Poly Mesh": {
+    "prefix": "poly",
+    "body": [
+      "obj \"${1:CustomMesh}\" = poly(",
+      "    verts: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]],",
+      "    faces: [[0, 1, 2, 3]]",
+      ") {",
+      "    $0",
+      "}"
+    ],
+    "description": "Build a raw polygon mesh from vertices and faces"
+  },
+  "Mesh Extrude": {
+    "prefix": "extrude",
+    "body": [
+      "extrude(face: ${1:4}, dist: ${2:0.5})",
+      "$0"
+    ],
+    "description": "Extrude a face along its normal"
+  },
+  "Mesh Inset": {
+    "prefix": "inset",
+    "body": [
+      "inset(face: ${1:4}, factor: ${2:0.2})",
+      "$0"
+    ],
+    "description": "Inset a face toward its center"
+  }
+}

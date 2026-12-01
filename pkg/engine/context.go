@@ -66,6 +66,10 @@ type Context struct {
 	ShowAxisUnits  bool
 	AllowFaceHover bool
 
+	// Optional scene-defined viewport background (0..1 RGBA).
+	HasBackground   bool
+	BackgroundColor [4]float32
+
 	// Engine-level mutual exclusion lock for active modal operations.
 	// IsOperationBusy is kept for backwards compatibility and is
 	// always kept in sync with OpState (busy <=> StateModalActive).
@@ -153,8 +157,8 @@ func (c *Context) StartOp(op Operation) bool {
 }
 
 // TryAcquireOp is a lightweight mutual-exclusion lock for tools that
-// manage their own op enum (e.g. macaron-edit ModalOp). Returns false
-// when another operation is already active.
+// manage their own operation state. Returns false when another operation
+// is already active.
 func (c *Context) TryAcquireOp(name string) bool {
 	if c.OpState != StateIdle {
 		return false

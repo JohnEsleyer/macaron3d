@@ -1,10 +1,6 @@
 # Binaries
 /macaron
-/macaron-edit
-/macaron-model
-/macaron-sculpt
-/macaron-uv
-/macaron-rig
+/macaron-view
 /bin/
 *.exe
 *.exe~

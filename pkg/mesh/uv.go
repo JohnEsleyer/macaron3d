@@ -123,11 +123,66 @@ func (m *Data) SnapUVsToPixelGrid(selectedFaces map[int]bool, resolution int) {
 			continue
 		}
 		f := &m.Faces[fi]
-		for i := range f.UVs {
-			f.UVs[i].X = float32(math.Round(float64(f.UVs[i].X/step))) * step
-			f.UVs[i].Y = float32(math.Round(float64(f.UVs[i].Y/step))) * step
+		for i, vi := range f.Indices {
+			uv := f.GetUV(i, m.Vertices[vi].UV)
+			uv.X = float32(math.Round(float64(uv.X/step))) * step
+			uv.Y = float32(math.Round(float64(uv.Y/step))) * step
+			f.SetUV(i, uv)
 		}
 	}
+}
+
+// ExtractUVIslands groups faces connected across edges whose endpoint UVs agree.
+func (m *Data) ExtractUVIslands() []UVIsland {
+	var islands []UVIsland
+	visited := make([]bool, len(m.Faces))
+	uvAt := func(fi, vi int) rl.Vector2 {
+		f := &m.Faces[fi]
+		for i, v := range f.Indices {
+			if v == vi {
+				return f.GetUV(i, m.Vertices[vi].UV)
+			}
+		}
+		return rl.Vector2{}
+	}
+	connected := func(a, b int) bool {
+		fa, fb := m.Faces[a], m.Faces[b]
+		for i, v1 := range fa.Indices {
+			v2 := fa.Indices[(i+1)%len(fa.Indices)]
+			for j, w1 := range fb.Indices {
+				w2 := fb.Indices[(j+1)%len(fb.Indices)]
+				if v1 == w2 && v2 == w1 || v1 == w1 && v2 == w2 {
+					a1, a2 := uvAt(a, v1), uvAt(a, v2)
+					b1, b2 := uvAt(b, v1), uvAt(b, v2)
+					d1x, d1y := a1.X-b1.X, a1.Y-b1.Y
+					d2x, d2y := a2.X-b2.X, a2.Y-b2.Y
+					return d1x*d1x+d1y*d1y < 1e-6 && d2x*d2x+d2y*d2y < 1e-6
+				}
+			}
+		}
+		return false
+	}
+	for start := range m.Faces {
+		if visited[start] {
+			continue
+		}
+		isl := UVIsland{}
+		q := []int{start}
+		visited[start] = true
+		for len(q) > 0 {
+			cur := q[0]
+			q = q[1:]
+			isl.FaceIndices = append(isl.FaceIndices, cur)
+			for other := range m.Faces {
+				if !visited[other] && connected(cur, other) {
+					visited[other] = true
+					q = append(q, other)
+				}
+			}
+		}
+		islands = append(islands, isl)
+	}
+	return islands
 }
 
 // ExtractIslands groups faces into connected sets over shared vertices.
@@ -327,7 +382,7 @@ func (m *Data) CalculateTexelDensity(resolution int) (avgDensity, minDensity, ma
 
 // EqualizeTexelDensity normalizes UV island scales so that texture density is uniform across all islands.
 func (m *Data) EqualizeTexelDensity() {
-	islands := m.ExtractIslands()
+	islands := m.ExtractUVIslands()
 	if len(islands) <= 1 {
 		return
 	}
@@ -408,7 +463,7 @@ func (m *Data) EqualizeTexelDensity() {
 
 // PackIslands packs all UV islands cleanly into [0, 1] UV space with a configurable margin.
 func (m *Data) PackIslands(margin float32) {
-	islands := m.ExtractIslands()
+	islands := m.ExtractUVIslands()
 	if len(islands) == 0 {
 		return
 	}
@@ -468,7 +523,7 @@ func (m *Data) PackIslands(margin float32) {
 	}
 	scale := float32(1.0)
 	if totalArea > usableW*usableH {
-		scale = float32(math.Sqrt(float64((usableW * usableH) / totalArea))) * 0.92
+		scale = float32(math.Sqrt(float64((usableW*usableH)/totalArea))) * 0.92
 	}
 
 	curX := margin
@@ -559,7 +614,7 @@ func (m *Data) PackIslands(margin float32) {
 
 // CountUVOverlaps counts overlapping island bounding box pairs in UV space.
 func (m *Data) CountUVOverlaps() int {
-	islands := m.ExtractIslands()
+	islands := m.ExtractUVIslands()
 	if len(islands) <= 1 {
 		return 0
 	}

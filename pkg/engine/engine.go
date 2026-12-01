@@ -7,7 +7,6 @@ import (
 
 	"macaron/pkg/camera"
 	"macaron/pkg/io"
-	"macaron/pkg/mesh"
 	"macaron/pkg/project"
 	"macaron/pkg/render"
 
@@ -18,6 +17,16 @@ import (
 )
 
 var showAboutDialog bool = false
+
+func clamp01(v float32) float32 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}
 
 func Launch(targetDir string, tool Tool) {
 	if st, err := os.Stat(targetDir); err == nil && !st.IsDir() {
@@ -72,8 +81,7 @@ func Launch(targetDir string, tool Tool) {
 		}
 	}
 	if len(ctx.Objects) == 0 {
-		ctx.AddObject("Cube", mesh.Cube(2))
-		ctx.SelID = -1 // AddObject selects; startup must stay unselected.
+		ctx.SelID = -1
 	}
 	// Resolve manifest material assignments (textures painted in any
 	// tool) onto the loaded objects via the shared texture cache.
@@ -84,6 +92,15 @@ func Launch(targetDir string, tool Tool) {
 
 	be.SetBeforeImGuiRenderHook(func() {
 		dt := rl.GetFrameTime()
+		if ctx.HasBackground {
+			c := ctx.BackgroundColor
+			rl.ClearBackground(rl.NewColor(
+				uint8(clamp01(c[0])*255),
+				uint8(clamp01(c[1])*255),
+				uint8(clamp01(c[2])*255),
+				255,
+			))
+		}
 		if ctx.StatusTimer > 0 {
 			ctx.StatusTimer -= dt
 		}
@@ -141,7 +158,7 @@ func Launch(targetDir string, tool Tool) {
 		ctx.HoveredFace = -1
 		if obj := ctx.ActiveObject(); obj != nil && allow {
 			ray := rl.GetMouseRay(rl.GetMousePosition(), vp.Camera)
-			if hit, dist, fi := obj.Raycast(ray); hit {
+			if hit, dist, fi := obj.RaycastWorld(ray, ctx.Objects); hit {
 				ctx.RayHit = true
 				ctx.HitPos = rl.Vector3Add(ray.Position, rl.Vector3Scale(ray.Direction, dist))
 				m := obj.GetActiveMesh()
@@ -153,8 +170,8 @@ func Launch(targetDir string, tool Tool) {
 		}
 
 		// Drive exclusive engine-level Operation if one owns the frame.
-		// TryAcquireOp-based tools (e.g. macaron-edit) manage their own
-		// update path via ctx.IsIdle(), so only CurrentOp holders run here.
+		// Tools that use TryAcquireOp manage their own update path via
+		// ctx.IsIdle(), so only CurrentOp holders run here.
 		if ctx.CurrentOp != nil && ctx.OpState == StateModalActive {
 			done, applied := ctx.CurrentOp.Update(ctx, dt)
 			if done {

@@ -1,0 +1,58 @@
+{
+  "name": "macaron-lang",
+  "displayName": "Macaron 3D Language",
+  "description": "Colorful syntax highlighting, snippets, and theme for Macaron programmatic 3D scenes (.mac)",
+  "version": "0.1.0",
+  "publisher": "macaron",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets",
+    "Themes"
+  ],
+  "keywords": [
+    "3d",
+    "macaron",
+    "procedural",
+    "modeling",
+    "scene"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "macaron",
+        "aliases": [
+          "Macaron",
+          "macaron"
+        ],
+        "extensions": [
+          ".mac"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "macaron",
+        "scopeName": "source.macaron",
+        "path": "./syntaxes/macaron.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "macaron",
+        "path": "./snippets/macaron.json"
+      }
+    ],
+    "themes": [
+      {
+        "label": "Macaron Vivid",
+        "uiTheme": "vs-dark",
+        "path": "./themes/macaron-vivid-color-theme.json"
+      }
+    ]
+  }
+}

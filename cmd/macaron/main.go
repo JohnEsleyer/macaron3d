@@ -3,35 +3,99 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 
+	"macaron/pkg/io"
+	"macaron/pkg/lang"
 	"macaron/pkg/project"
 )
 
 func usage() {
-	fmt.Print(`macaron — project manager
+	fmt.Print(`macaron — programmatic 3D creation engine
 
 Usage:
-  macaron init <name>        Create new project directory
-  macaron status [path|dev]  Show project info (dev = ./playground)
-  macaron doctor [path|dev]  Validate project
-  macaron dev                Shortcut to status for playground
+  macaron init <name>              Create a new project (macaron.json + scene.mac)
+  macaron check [file|dir|dev]     Validate a .mac scene and print mesh statistics
+  macaron build [file|dir|dev]     Compile a .mac scene headlessly into mesh.obj
+  macaron view  [file|dir|dev]     Launch the live-preview viewer (macaron-view)
+  macaron status [path|dev]        Show project manifest and script information
+  macaron doctor [path|dev]        Validate project layout
+  macaron dev                      Show status for the playground/ project
 
-Tools:
-  macaron-edit               Scene hierarchy & sub-element 3D polygon editor
-  macaron-ps1                PS1 low-poly doll modeler & 256x256 smudge painter
-  macaron-model              Low-poly blockout
-  macaron-sculpt             Digital clay & voxel sculpting
-  macaron-uv                 Palette & UV unwrapping
-  macaron-rig                Bone & poser
-  macaron-pixel              3D → 2D sprite exporter
+Build options:
+  macaron build scene.mac -o out.obj
 
 Examples:
-  macaron init hero-character
-  macaron init ./knight-shield
-  macaron status dev         # uses playground/
-  macaron-ps1 dev            # launch PS1 modeler
+  macaron init watchtower
+  cd watchtower && code scene.mac
+  macaron-view .
+  macaron check .
+  macaron build .
 `)
+}
+
+func resolveScriptAndProject(arg string) (string, *project.Project) {
+	if arg == "" {
+		arg = "."
+	}
+	resolved := project.ResolveDir(arg)
+	if st, err := os.Stat(resolved); err == nil && !st.IsDir() {
+		dir := filepath.Dir(resolved)
+		p, perr := project.Load(dir)
+		if perr != nil {
+			m := project.DefaultManifest(filepath.Base(dir))
+			p = &project.Project{Root: dir, Manifest: m, MeshPath: filepath.Join(dir, m.Mesh)}
+		}
+		return resolved, p
+	}
+
+	p, perr := project.Load(resolved)
+	if perr != nil {
+		m := project.DefaultManifest(filepath.Base(resolved))
+		p = &project.Project{Root: resolved, Manifest: m, MeshPath: filepath.Join(resolved, m.Mesh)}
+	}
+	scriptName := p.Manifest.Script
+	if scriptName == "" {
+		scriptName = "scene.mac"
+	}
+	return filepath.Join(p.Root, scriptName), p
+}
+
+func compileScript(path string) (*lang.SceneResult, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	res, err := lang.Compile(string(data))
+	if err != nil {
+		return nil, fmt.Errorf("%s:%v", path, err)
+	}
+	return res, nil
+}
+
+func stats(res *lang.SceneResult) (verts, faces int) {
+	for _, o := range res.Objects {
+		verts += len(o.Mesh.Vertices)
+		faces += len(o.Mesh.Faces)
+	}
+	return verts, faces
+}
+
+func launchViewer(args []string) error {
+	name := "macaron-view"
+	if exe, err := os.Executable(); err == nil {
+		sibling := filepath.Join(filepath.Dir(exe), name)
+		if _, err := os.Stat(sibling); err == nil {
+			name = sibling
+		}
+	}
+	cmd := exec.Command(name, args...)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
 }
 
 func main() {
@@ -39,6 +103,7 @@ func main() {
 		usage()
 		os.Exit(1)
 	}
+
 	switch os.Args[1] {
 	case "init":
 		if len(os.Args) < 3 {
@@ -47,20 +112,88 @@ func main() {
 		}
 		name := os.Args[2]
 		dir := name
-		if filepath.Ext(name) != "" || filepath.IsAbs(name) || name == "." {
+		if name == "." || name == "./" {
+			cwd, err := os.Getwd()
+			if err == nil {
+				dir = cwd
+				name = filepath.Base(cwd)
+			}
+		} else if filepath.IsAbs(name) || filepath.Ext(name) != "" || strings.ContainsRune(name, filepath.Separator) {
 			dir = name
-			name = filepath.Base(dir)
+			name = filepath.Base(filepath.Clean(name))
 		}
 		p, err := project.Init(dir, name)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "init failed:", err)
 			os.Exit(1)
 		}
-		fmt.Printf("Created project at %s\n", p.Root)
+		fmt.Printf("Created Macaron project at %s\n", p.Root)
 		fmt.Println("  macaron.json")
-		fmt.Println("  mesh.obj (canonical geometry — commit me)")
-		fmt.Println("  textures/  references/  .macaron/ (gitignored)")
-		fmt.Printf("\nNext:\n  cd %s && macaron-model .\n", dir)
+		fmt.Println("  scene.mac       (edit this in VS Code)")
+		fmt.Println("  textures/  references/  .macaron/")
+		fmt.Printf("\nNext:\n  code %s\n  macaron-view %s\n", filepath.Join(dir, "scene.mac"), dir)
+
+	case "check":
+		target := "."
+		if len(os.Args) >= 3 {
+			target = os.Args[2]
+		}
+		scriptPath, _ := resolveScriptAndProject(target)
+		res, err := compileScript(scriptPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		verts, faces := stats(res)
+		fmt.Printf("OK %s — scene %q: %d objects, %d verts, %d faces\n",
+			scriptPath, res.SceneName, len(res.Objects), verts, faces)
+
+	case "build":
+		target := "."
+		outOverride := ""
+		for i := 2; i < len(os.Args); i++ {
+			switch os.Args[i] {
+			case "-o", "--output":
+				if i+1 >= len(os.Args) {
+					fmt.Fprintln(os.Stderr, "missing path after", os.Args[i])
+					os.Exit(1)
+				}
+				outOverride = os.Args[i+1]
+				i++
+			default:
+				if !strings.HasPrefix(os.Args[i], "-") {
+					target = os.Args[i]
+				}
+			}
+		}
+		scriptPath, proj := resolveScriptAndProject(target)
+		res, err := compileScript(scriptPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		outPath := proj.MeshPath
+		if outOverride != "" {
+			outPath = outOverride
+		}
+		if err := os.MkdirAll(filepath.Dir(outPath), 0755); err != nil {
+			fmt.Fprintln(os.Stderr, "create output directory:", err)
+			os.Exit(1)
+		}
+		if err := io.ExportOBJ(outPath, res.Objects); err != nil {
+			fmt.Fprintln(os.Stderr, "export failed:", err)
+			os.Exit(1)
+		}
+		verts, faces := stats(res)
+		fmt.Printf("Built %s — scene %q: %d objects, %d verts, %d faces\n",
+			outPath, res.SceneName, len(res.Objects), verts, faces)
+
+	case "view":
+		if err := launchViewer(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "failed to launch macaron-view:", err)
+			os.Exit(1)
+		}
+
 	case "status":
 		dir := "."
 		if len(os.Args) >= 3 {
@@ -72,12 +205,14 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("Project: %s (%s)\n", p.Manifest.Name, p.Root)
+		fmt.Printf("Script:  %s\n", p.Manifest.Script)
 		fmt.Printf("Mesh:    %s\n", p.Manifest.Mesh)
-		if _, err := os.Stat(p.MeshPath); err == nil {
-			fmt.Println("Status:  mesh.obj present")
+		if st, err := os.Stat(filepath.Join(p.Root, p.Manifest.Script)); err == nil {
+			fmt.Printf("Scene:   %d bytes\n", st.Size())
 		} else {
-			fmt.Println("Status:  mesh.obj missing (empty project)")
+			fmt.Println("Scene:   missing")
 		}
+
 	case "doctor":
 		dir := "."
 		if len(os.Args) >= 3 {
@@ -89,22 +224,31 @@ func main() {
 			os.Exit(1)
 		}
 		ok := true
-		if _, err := os.Stat(filepath.Join(p.Root, "macaron.json")); err != nil {
-			fmt.Println("✗ macaron.json missing")
+		fmt.Println("✓ macaron.json")
+		scriptPath := filepath.Join(p.Root, p.Manifest.Script)
+		if _, err := os.Stat(scriptPath); err != nil {
+			fmt.Println("✗ scene script missing:", p.Manifest.Script)
 			ok = false
 		} else {
-			fmt.Println("✓ macaron.json")
+			res, err := compileScript(scriptPath)
+			if err != nil {
+				fmt.Println("✗ compile failed:", err)
+				ok = false
+			} else {
+				verts, faces := stats(res)
+				fmt.Printf("✓ %s (%d objects, %d verts, %d faces)\n", p.Manifest.Script, len(res.Objects), verts, faces)
+			}
 		}
 		if _, err := os.Stat(p.MeshPath); err != nil {
-			fmt.Println("· mesh.obj missing (ok for new project)")
+			fmt.Println("· mesh.obj not built yet (run: macaron build)")
 		} else {
 			fmt.Println("✓", p.Manifest.Mesh)
 		}
 		if ok {
 			fmt.Println("doctor: ok")
 		}
+
 	case "dev":
-		// shortcut: macaron dev -> status for playground/
 		dir := project.DevDir()
 		p, err := project.Load(dir)
 		if err != nil {
@@ -113,12 +257,9 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("Project: %s (%s) [dev]\n", p.Manifest.Name, p.Root)
+		fmt.Printf("Script:  %s\n", p.Manifest.Script)
 		fmt.Printf("Mesh:    %s\n", p.Manifest.Mesh)
-		if _, err := os.Stat(p.MeshPath); err == nil {
-			fmt.Println("Status:  mesh.obj present")
-		} else {
-			fmt.Println("Status:  mesh.obj missing (empty project)")
-		}
+
 	default:
 		usage()
 		os.Exit(1)

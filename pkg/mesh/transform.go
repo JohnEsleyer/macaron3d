@@ -127,3 +127,33 @@ func (o *Object) Raycast(ray rl.Ray) (hit bool, dist float32, faceIdx int) {
 	}
 	return false, 0, -1
 }
+
+func (o *Object) RaycastWorld(ray rl.Ray, objects []Object) (hit bool, dist float32, faceIdx int) {
+	m := o.GetActiveMesh()
+	best := float32(1e9)
+	hitIdx := -1
+	for i, f := range m.Faces {
+		if len(f.Indices) < 3 {
+			continue
+		}
+		p0 := o.TransformPointWorld(m.Vertices[f.Indices[0]].Position, objects)
+		for j := 1; j < len(f.Indices)-1; j++ {
+			p1 := o.TransformPointWorld(m.Vertices[f.Indices[j]].Position, objects)
+			p2 := o.TransformPointWorld(m.Vertices[f.Indices[j+1]].Position, objects)
+			c := rl.GetRayCollisionTriangle(ray, p0, p1, p2)
+			if c.Hit && c.Distance < best {
+				best = c.Distance
+				hitIdx = i
+			}
+			c2 := rl.GetRayCollisionTriangle(ray, p0, p2, p1)
+			if c2.Hit && c2.Distance < best {
+				best = c2.Distance
+				hitIdx = i
+			}
+		}
+	}
+	if hitIdx != -1 {
+		return true, best, hitIdx
+	}
+	return false, 0, -1
+}

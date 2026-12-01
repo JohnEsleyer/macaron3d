@@ -38,6 +38,33 @@ func TexturedPlane(width, height float32) Data {
 	return m
 }
 
+func Box(width, height, depth float32) Data {
+	hx, hy, hz := width/2, height/2, depth/2
+	verts := []Vertex{
+		{Position: rl.Vector3{X: -hx, Y: -hy, Z: hz}, UV: rl.Vector2{X: 0, Y: 0}},
+		{Position: rl.Vector3{X: hx, Y: -hy, Z: hz}, UV: rl.Vector2{X: 1, Y: 0}},
+		{Position: rl.Vector3{X: hx, Y: hy, Z: hz}, UV: rl.Vector2{X: 1, Y: 1}},
+		{Position: rl.Vector3{X: -hx, Y: hy, Z: hz}, UV: rl.Vector2{X: 0, Y: 1}},
+		{Position: rl.Vector3{X: -hx, Y: -hy, Z: -hz}, UV: rl.Vector2{X: 1, Y: 0}},
+		{Position: rl.Vector3{X: hx, Y: -hy, Z: -hz}, UV: rl.Vector2{X: 0, Y: 0}},
+		{Position: rl.Vector3{X: hx, Y: hy, Z: -hz}, UV: rl.Vector2{X: 0, Y: 1}},
+		{Position: rl.Vector3{X: -hx, Y: hy, Z: -hz}, UV: rl.Vector2{X: 1, Y: 1}},
+	}
+	quadUVs := []rl.Vector2{{X: 0, Y: 0}, {X: 1, Y: 0}, {X: 1, Y: 1}, {X: 0, Y: 1}}
+	faces := []Face{
+		{Indices: []int{0, 1, 2, 3}, UVs: quadUVs},
+		{Indices: []int{5, 4, 7, 6}, UVs: quadUVs},
+		{Indices: []int{4, 0, 3, 7}, UVs: quadUVs},
+		{Indices: []int{1, 5, 6, 2}, UVs: quadUVs},
+		{Indices: []int{3, 2, 6, 7}, UVs: quadUVs},
+		{Indices: []int{4, 5, 1, 0}, UVs: quadUVs},
+	}
+	m := Data{Vertices: verts, Faces: faces}
+	m.RebuildEdges()
+	m.RecalculateNormals()
+	return m
+}
+
 func Cube(size float32) Data {
 	hs := size / 2
 	verts := []Vertex{

@@ -7,10 +7,9 @@ import (
 )
 
 // TextureManager is the centralized per-project texture cache.
-// All tools share it via Context, so a texture painted in one tool
-// (e.g. macaron-ps1) and assigned via the manifest appears in every
-// other tool without reloading or duplicating GPU uploads.
-// Paths are project-relative (e.g. "textures/front.png").
+// It is shared through Context so textures referenced by scene materials
+// are loaded once and reused without duplicating GPU uploads.
+// Paths are project-relative (e.g. "textures/stone.png").
 type TextureManager struct {
 	cache map[string]rl.Texture2D
 }

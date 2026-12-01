@@ -14,6 +14,7 @@ type Viewport struct {
 	Target    rl.Vector3
 	IsOrtho   bool
 	OrthoSize float32
+	FOV       float32
 	// AutoOrthoOnSnap: snapping to an axis-aligned view also switches to
 	// orthographic. Off by default so snaps preserve perspective.
 	AutoOrthoOnSnap bool
@@ -24,9 +25,10 @@ type Viewport struct {
 
 func New() Viewport {
 	vp := Viewport{
-		Distance:  12, Yaw: 45, Pitch: 30,
+		Distance: 12, Yaw: 45, Pitch: 30,
 		Target:    rl.Vector3{X: 0, Y: 1, Z: 0},
 		OrthoSize: 8,
+		FOV:       45,
 		Camera:    rl.Camera3D{Up: rl.Vector3{X: 0, Y: 1, Z: 0}, Fovy: 45, Projection: rl.CameraPerspective},
 		WheelZoom: true,
 	}
@@ -47,7 +49,11 @@ func (vp *Viewport) Update() {
 		vp.Camera.Fovy = vp.OrthoSize
 	} else {
 		vp.Camera.Projection = rl.CameraPerspective
-		vp.Camera.Fovy = 45
+		fov := vp.FOV
+		if fov <= 0 || fov >= 180 {
+			fov = 45
+		}
+		vp.Camera.Fovy = fov
 	}
 }
 
