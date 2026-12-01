@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="topShell" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd6e2"/>
+      <stop offset="1" stop-color="#ff8fab"/>
+    </linearGradient>
+    <linearGradient id="bottomShell" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff8fab"/>
+      <stop offset="1" stop-color="#dd4f7f"/>
+    </linearGradient>
+    <linearGradient id="cream" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff8dc"/>
+      <stop offset="1" stop-color="#ffd166"/>
+    </linearGradient>
+  </defs>
+
+  <!-- soft shadow -->
+  <ellipse cx="32" cy="53" rx="19" ry="4" fill="#000" opacity="0.18"/>
+
+  <!-- top shell -->
+  <ellipse cx="32" cy="23" rx="21" ry="11" fill="url(#topShell)" stroke="#7a2848" stroke-width="2.2"/>
+  <ellipse cx="24" cy="19" rx="6.5" ry="2.6" fill="#ffffff" opacity="0.55"/>
+
+  <!-- filling -->
+  <rect x="12.5" y="29" width="39" height="9" rx="4.5" fill="url(#cream)" stroke="#7a2848" stroke-width="2.2"/>
+
+  <!-- bottom shell -->
+  <path d="M13 36.5h38c0 7.4-8.5 13-19 13s-19-5.6-19-13z"
+        fill="url(#bottomShell)" stroke="#7a2848" stroke-width="2.2"/>
+  <path d="M20 43c3.5 2.3 8 3.4 12 3.4S40.5 45.3 44 43"
+        fill="none" stroke="#ffd6e2" stroke-width="1.8" stroke-linecap="round" opacity="0.7"/>
+
+  <!-- colorful sprinkles -->
+  <circle cx="25" cy="25" r="1.7" fill="#4be8ff"/>
+  <circle cx="33" cy="21" r="1.7" fill="#ffd166"/>
+  <circle cx="40" cy="25" r="1.7" fill="#9b5de5"/>
+  <circle cx="31" cy="27" r="1.4" fill="#ffffff" opacity="0.9"/>
+</svg>

@@ -355,6 +355,7 @@ The extension provides:
 
 - `.mac` syntax highlighting and language configuration
 - Snippets for scenes, objects, materials, groups, and operations
+- A colorful macaron file icon for `.mac` files
 - The bundled **Macaron Vivid** color theme
 
 `install.sh` copies it directly into:
@@ -364,21 +365,25 @@ The extension provides:
 ```
 
 It also copies to Insiders, VSCodium, and remote/server extension directories
-when those folders already exist. After installing, reload VS Code:
+when those folders already exist. After installing, **fully quit and reopen VS
+Code** so it rescans the extensions directory:
 
 ```
-Ctrl+Shift+P → Developer: Reload Window
+File → Exit (or close every VS Code window), then reopen VS Code
 ```
 
-Open any `.mac` file and the language should be detected automatically. To use
-the theme: `Ctrl+K Ctrl+T` → **Macaron Vivid**.
+Open any `.mac` file and the language, syntax highlighting, and file icon
+should be detected automatically. To use the bundled color theme:
+`Ctrl+K Ctrl+T` → **Macaron Vivid**.
 
 ### How the direct copy works
 
 VS Code loads language extensions from a directory named
 `<publisher>.<name>-<version>`, containing `package.json`. The install script
-creates that directory and copies the extension source into it, replacing any
-previous copy. No `.vsix` packaging step is involved.
+copies the extension source into that directory. It also repairs VS Code's
+`.obsolete` marker and `extensions.json` cache so a copy made while VS Code is
+running is still recognized after the next start. No `.vsix` packaging step is
+involved.
 
 ---
 
