@@ -19,6 +19,12 @@ const (
 	TokObj
 	TokChild
 	TokGroup
+	TokRig
+	TokBone
+	TokAnim
+	TokKey
+	TokPose
+	TokIK
 	TokLet
 	TokFn
 	TokFor
@@ -65,6 +71,12 @@ var keywords = map[string]TokenType{
 	"obj":    TokObj,
 	"child":  TokChild,
 	"group":  TokGroup,
+	"rig":    TokRig,
+	"bone":   TokBone,
+	"anim":   TokAnim,
+	"key":    TokKey,
+	"pose":   TokPose,
+	"ik":     TokIK,
 	"let":    TokLet,
 	"fn":     TokFn,
 	"for":    TokFor,
@@ -159,6 +171,19 @@ type Token struct {
 
 func (t Token) Pos() string {
 	return fmt.Sprintf("%d:%d", t.Line, t.Col)
+}
+
+// IsNameLike reports whether the token can serve as a property key or named argument before ':'.
+func (t TokenType) IsNameLike() bool {
+	if t == TokIdent {
+		return true
+	}
+	switch t {
+	case TokScene, TokCamera, TokMat, TokObj, TokChild, TokGroup,
+		TokRig, TokBone, TokAnim, TokKey, TokPose, TokIK:
+		return true
+	}
+	return false
 }
 
 type Lexer struct {

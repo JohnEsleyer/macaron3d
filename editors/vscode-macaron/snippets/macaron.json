@@ -115,5 +115,49 @@
       "$0"
     ],
     "description": "Inset a face toward its center"
+  },
+  "Rig": {
+    "prefix": "rig",
+    "body": [
+      "rig \"${1:HeroRig}\" {",
+      "    bone \"${2:Root}\" {",
+      "        head: [${3:0}, ${4:0}, ${5:0}]",
+      "        tail: [${6:0}, ${7:1}, ${8:0}]",
+      "    }",
+      "    $0",
+      "}"
+    ],
+    "description": "Define a skeleton rig with an initial bone"
+  },
+  "Animation": {
+    "prefix": "anim",
+    "body": [
+      "anim \"${1:Idle}\" {",
+      "    rig: ${2:HeroRig}",
+      "    fps: ${3:30}",
+      "    duration: ${4:2.0}",
+      "    loop: ${5|true,false|}",
+      "",
+      "    key ${6:0} {",
+      "        pose \"${7:Root}\" {",
+      "            rot: [0, 0, 0]",
+      "        }",
+      "    }",
+      "    $0",
+      "}"
+    ],
+    "description": "Define a looping skeletal animation clip"
+  },
+  "IK Target": {
+    "prefix": "ik",
+    "body": [
+      "ik \"${1:Hand_L}\" {",
+      "    target: [${2:0}, ${3:1}, ${4:0}]",
+      "    chain: ${5:2}",
+      "    pole: [${6:0}, ${7:0}, ${8:1}]",
+      "}",
+      "$0"
+    ],
+    "description": "Add an IK target to a keyframe"
   }
 }

@@ -1,0 +1,170 @@
+// Treasure Chest — hinged lid rig with Open (one-shot) & IdleBounce clips
+scene "Treasure Chest" {
+    grid: true
+    bg: #18141c
+}
+
+camera {
+    pos: [2.4, 1.8, 2.8]
+    target: [0, 0.55, 0]
+    fov: 42
+}
+
+mat oak_wood {
+    color: #7c4a26
+    roughness: 0.72
+    metallic: 0.05
+}
+
+mat brass_trim {
+    color: #e2b23b
+    roughness: 0.28
+    metallic: 0.85
+}
+
+mat gold_loot {
+    color: #ffd84d
+    roughness: 0.2
+    metallic: 0.95
+}
+
+mat velvet_inner {
+    color: #9e1f3a
+    roughness: 0.85
+}
+
+rig "ChestRig" {
+    bone "Base" {
+        head: [0, 0, 0]
+        tail: [0, 0.52, 0]
+    }
+    // Hinge placed precisely along the back top rim (-Z)
+    bone "Lid" {
+        parent: "Base"
+        head: [0, 0.54, -0.44]
+        tail: [0, 0.54, 0.44]
+    }
+}
+
+obj "ChestBase" = box(1.36, 0.54, 0.88) {
+    at: [0, 0.27, 0]
+    material: oak_wood
+    inset(face: 4, factor: 0.10)
+    extrude(face: 4, dist: -0.34)
+    rig: ChestRig
+    attach(bone: "Base")
+}
+
+obj "GoldPile" = box(1.06, 0.16, 0.64) {
+    at: [0, 0.34, 0]
+    material: gold_loot
+    inset(face: 4, factor: 0.2)
+    extrude(face: 4, dist: 0.06)
+    rig: ChestRig
+    attach(bone: "Base")
+}
+
+for x in [-0.62, 0.62] {
+    obj "BaseBand_" + x = box(0.10, 0.56, 0.92) {
+        at: [x, 0.28, 0]
+        material: brass_trim
+        rig: ChestRig
+        attach(bone: "Base")
+    }
+}
+
+obj "LockPlate" = box(0.22, 0.22, 0.06) {
+    at: [0, 0.44, 0.46]
+    material: brass_trim
+    inset(face: 0, factor: 0.35)
+    extrude(face: 0, dist: 0.03)
+    rig: ChestRig
+    attach(bone: "Base")
+}
+
+obj "ChestLid" = box(1.38, 0.32, 0.90) {
+    at: [0, 0.70, 0]
+    material: oak_wood
+    inset(face: 4, factor: 0.16)
+    extrude(face: 4, dist: 0.12)
+    smooth(angle: 40)
+    rig: ChestRig
+    attach(bone: "Lid")
+}
+
+for x in [-0.62, 0.62] {
+    obj "LidBand_" + x = box(0.11, 0.34, 0.94) {
+        at: [x, 0.70, 0]
+        material: brass_trim
+        rig: ChestRig
+        attach(bone: "Lid")
+    }
+}
+
+obj "Clasp" = box(0.14, 0.16, 0.07) {
+    at: [0, 0.56, 0.47]
+    material: brass_trim
+    rig: ChestRig
+    attach(bone: "Lid")
+}
+
+anim "Open" {
+    rig: ChestRig
+    fps: 30
+    duration: 1.2
+    loop: false
+
+    key 0.0 {
+        ease: "smooth"
+        pose "Base" { scale: [1, 1, 1] }
+        pose "Lid" { rot: [0, 0, 0] }
+    }
+    key 0.2 {
+        ease: "smooth"
+        pose "Base" { scale: [1.05, 0.93, 1.05] }
+        pose "Lid" { rot: [0, 0, 0] }
+    }
+    key 0.65 {
+        ease: "smooth"
+        pose "Base" { scale: [0.97, 1.04, 0.97] }
+        pose "Lid" { rot: [-108, 0, 0] }
+    }
+    key 0.9 {
+        ease: "smooth"
+        pose "Base" { scale: [1, 1, 1] }
+        pose "Lid" { rot: [-92, 0, 0] }
+    }
+    key 1.2 {
+        ease: "smooth"
+        pose "Base" { scale: [1, 1, 1] }
+        pose "Lid" { rot: [-96, 0, 0] }
+    }
+}
+
+anim "MimicIdle" {
+    rig: ChestRig
+    fps: 30
+    duration: 1.6
+    loop: true
+
+    key 0.0 {
+        ease: "smooth"
+        pose "Lid" { rot: [0, 0, 0] }
+    }
+    key 0.4 {
+        ease: "smooth"
+        pose "Lid" { rot: [-14, 0, 0] }
+    }
+    key 0.8 {
+        ease: "smooth"
+        pose "Lid" { rot: [0, 0, 0] }
+    }
+    key 1.2 {
+        ease: "smooth"
+        pose "Lid" { rot: [-8, 0, 0] }
+    }
+    key 1.6 {
+        ease: "smooth"
+        pose "Lid" { rot: [0, 0, 0] }
+    }
+}

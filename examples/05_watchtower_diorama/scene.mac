@@ -1,0 +1,175 @@
+// Watchtower Diorama — architectural composition + animated floating beacon rig
+scene "Watchtower Diorama" {
+    grid: true
+    bg: #10141c
+}
+
+camera {
+    pos: [7.5, 5.5, 8.5]
+    target: [0, 2.5, 0]
+    fov: 45
+}
+
+mat stone_wall {
+    color: #7c8796
+    roughness: 0.78
+    metallic: 0.04
+}
+
+mat timber {
+    color: #6b4528
+    roughness: 0.7
+}
+
+mat slate_roof {
+    color: #36455e
+    roughness: 0.55
+    metallic: 0.12
+}
+
+mat beacon_crystal {
+    color: #3be8ff
+    roughness: 0.12
+    metallic: 0.15
+}
+
+mat gold_ring {
+    color: #f0b835
+    roughness: 0.25
+    metallic: 0.88
+}
+
+mat turf {
+    color: #3a6b44
+    roughness: 0.9
+}
+
+rig "BeaconRig" {
+    bone "Crystal" {
+        head: [0, 4.35, 0]
+        tail: [0, 5.05, 0]
+    }
+    bone "RuneRing" {
+        head: [0, 4.70, 0]
+        tail: [0, 5.10, 0]
+    }
+}
+
+group "Ground" {
+    child "CliffBase" = cylinder(3.6, 0.6, segments: 10) {
+        at: [0, 0.3, 0]
+        material: stone_wall
+    }
+    child "GrassCap" = cylinder(3.45, 0.15, segments: 10) {
+        at: [0, 0.66, 0]
+        material: turf
+    }
+}
+
+group "TowerStructure" {
+    child "Foundation" = box(2.4, 0.6, 2.4) {
+        at: [0, 1.0, 0]
+        material: stone_wall
+        inset(face: 4, factor: 0.12)
+        extrude(face: 4, dist: 0.2)
+    }
+
+    child "TowerShaft" = box(1.8, 2.4, 1.8) {
+        at: [0, 2.4, 0]
+        material: stone_wall
+    }
+
+    // Timber corner posts
+    for ix in [-1, 1] {
+        for iz in [-1, 1] {
+            child "CornerPost_" + ix + "_" + iz = box(0.24, 2.6, 0.24) {
+                at: [ix * 0.92, 2.4, iz * 0.92]
+                material: timber
+            }
+        }
+    }
+
+    // Parapet deck & corner merlons
+    child "ParapetDeck" = box(2.35, 0.28, 2.35) {
+        at: [0, 3.74, 0]
+        material: timber
+    }
+    for ix in [-1, 1] {
+        for iz in [-1, 1] {
+            child "Merlon_" + ix + "_" + iz = box(0.42, 0.42, 0.42) {
+                at: [ix * 0.95, 4.08, iz * 0.95]
+                material: stone_wall
+            }
+        }
+    }
+
+    // Lantern pillars + pitched roof
+    for i in 0..4 {
+        let a = rad(i * 90 + 45)
+        child "LanternPost_" + i = cylinder(0.08, 1.4, segments: 8) {
+            at: [cos(a) * 0.95, 4.55, sin(a) * 0.95]
+            material: timber
+        }
+    }
+    child "LanternRoof" = cone(1.55, 1.1, segments: 4) {
+        at: [0, 5.75, 0]
+        rot: [0, 45, 0]
+        material: slate_roof
+    }
+}
+
+// Animated Beacon Rigged Meshes
+obj "BeaconCore" = cone(0.32, 0.55, segments: 6) {
+    at: [0, 4.92, 0]
+    material: beacon_crystal
+    rig: BeaconRig
+    attach(bone: "Crystal")
+}
+
+obj "BeaconBottom" = cone(0.32, 0.45, segments: 6) {
+    at: [0, 4.42, 0]
+    rot: [180, 0, 0]
+    material: beacon_crystal
+    rig: BeaconRig
+    attach(bone: "Crystal")
+}
+
+obj "FloatingRing" = torus(0.56, 0.045, 24, 8) {
+    at: [0, 4.70, 0]
+    material: gold_ring
+    rig: BeaconRig
+    attach(bone: "RuneRing")
+}
+
+anim "BeaconPulse" {
+    rig: BeaconRig
+    fps: 30
+    duration: 2.4
+    loop: true
+
+    key 0.0 {
+        ease: "linear"
+        pose "Crystal" { pos: [0, 0, 0], rot: [0, 0, 0] }
+        pose "RuneRing" { rot: [15, 0, 0] }
+    }
+    key 0.6 {
+        ease: "linear"
+        pose "Crystal" { pos: [0, 0.14, 0], rot: [0, 90, 0] }
+        pose "RuneRing" { rot: [0, 90, 15] }
+    }
+    key 1.2 {
+        ease: "linear"
+        pose "Crystal" { pos: [0, 0, 0], rot: [0, 180, 0] }
+        pose "RuneRing" { rot: [-15, 180, 0] }
+    }
+    key 1.8 {
+        ease: "linear"
+        pose "Crystal" { pos: [0, 0.14, 0], rot: [0, 270, 0] }
+        pose "RuneRing" { rot: [0, 270, -15] }
+    }
+    key 2.4 {
+        ease: "linear"
+        pose "Crystal" { pos: [0, 0, 0], rot: [0, 360, 0] }
+        pose "RuneRing" { rot: [15, 360, 0] }
+    }
+}

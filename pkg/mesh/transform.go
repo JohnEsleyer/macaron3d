@@ -27,20 +27,24 @@ type Material struct {
 }
 
 type Object struct {
-	ID          int
-	Name        string
-	ParentID    int
-	Position    rl.Vector3
-	Rotation    rl.Vector3
-	Scale       rl.Vector3
-	Visible     bool
-	Selectable  bool
-	Wireframe   bool
-	Mesh        Data
-	DerivedMesh Data
-	Modifiers   []ModifierItem
-	IsDirty     bool
-	Material    Material
+	ID             int
+	Name           string
+	ParentID       int
+	Position       rl.Vector3
+	Rotation       rl.Vector3
+	Scale          rl.Vector3
+	Visible        bool
+	Selectable     bool
+	Wireframe      bool
+	Mesh           Data
+	DerivedMesh    Data
+	SkinnedMesh    Data
+	HasSkinnedPose bool
+	RigName        string
+	AttachedBone   string
+	Modifiers      []ModifierItem
+	IsDirty        bool
+	Material       Material
 }
 
 func (o *Object) EvaluateModifiers() {
@@ -57,12 +61,19 @@ func (o *Object) EvaluateModifiers() {
 	o.IsDirty = false
 }
 
-func (o *Object) GetActiveMesh() *Data {
+func (o *Object) GetBindMesh() *Data {
 	if len(o.Modifiers) > 0 {
 		o.EvaluateModifiers()
 		return &o.DerivedMesh
 	}
 	return &o.Mesh
+}
+
+func (o *Object) GetActiveMesh() *Data {
+	if o.HasSkinnedPose && len(o.SkinnedMesh.Vertices) > 0 {
+		return &o.SkinnedMesh
+	}
+	return o.GetBindMesh()
 }
 
 func (o *Object) GetLocalMatrix() rl.Matrix {

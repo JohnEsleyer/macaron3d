@@ -1,0 +1,124 @@
+// Sword and Shield — static game-ready props showcasing PBR materials, poly(), hierarchy & UV packing
+scene "Sword and Shield" {
+    grid: true
+    bg: #151821
+}
+
+camera {
+    pos: [2.6, 1.8, 3.2]
+    target: [0, 0.9, 0]
+    fov: 40
+}
+
+mat steel_blade {
+    color: #d4dce6
+    roughness: 0.22
+    metallic: 0.92
+}
+
+mat hilt_gold {
+    color: #e6b43a
+    roughness: 0.28
+    metallic: 0.88
+}
+
+mat leather_grip {
+    color: #543222
+    roughness: 0.78
+}
+
+mat shield_oak {
+    color: #6b4228
+    roughness: 0.72
+}
+
+mat shield_paint {
+    color: #295da8
+    roughness: 0.55
+    metallic: 0.08
+}
+
+group "Broadsword" {
+    at: [-0.75, 0.15, 0]
+    rot: [0, 12, -8]
+
+    child "Pommel" = sphere(0.08, rings: 8, segments: 12) {
+        at: [0, 0.08, 0]
+        material: hilt_gold
+        smooth(angle: 45)
+    }
+
+    child "Grip" = cylinder(0.042, 0.34, segments: 10) {
+        at: [0, 0.28, 0]
+        material: leather_grip
+        uv_box(scale: 1)
+    }
+
+    child "Crossguard" = box(0.46, 0.07, 0.10) {
+        at: [0, 0.48, 0]
+        material: hilt_gold
+        inset(face: 2, factor: 0.25)
+        extrude(face: 2, dist: 0.05)
+        inset(face: 3, factor: 0.25)
+        extrude(face: 3, dist: 0.05)
+        uv_box(scale: 1)
+    }
+
+    // Diamond-cross-section blade built via explicit poly()
+    child "Blade" = poly(
+        verts: [
+            [-0.07, 0.52,  0.0],
+            [ 0.0,  0.52,  0.025],
+            [ 0.07, 0.52,  0.0],
+            [ 0.0,  0.52, -0.025],
+            [-0.05, 1.52,  0.0],
+            [ 0.0,  1.52,  0.018],
+            [ 0.05, 1.52,  0.0],
+            [ 0.0,  1.52, -0.018],
+            [ 0.0,  1.78,  0.0]
+        ],
+        faces: [
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+            [4, 5, 8],
+            [5, 6, 8],
+            [6, 7, 8],
+            [7, 4, 8]
+        ]
+    ) {
+        material: steel_blade
+        uv_box(scale: 1)
+        uv_pack(margin: 0.02)
+    }
+}
+
+group "KiteShield" {
+    at: [0.65, 0.85, 0]
+    rot: [8, -20, 0]
+
+    child "ShieldBody" = box(0.86, 1.08, 0.08) {
+        material: shield_paint
+        inset(face: 0, factor: 0.14)
+        extrude(face: 0, dist: -0.02)
+        uv_box(scale: 1)
+    }
+
+    child "ShieldRim" = box(0.92, 1.14, 0.06) {
+        at: [0, 0, -0.01]
+        material: steel_blade
+    }
+
+    child "ShieldBoss" = sphere(0.15, rings: 8, segments: 14) {
+        at: [0, 0.08, 0.05]
+        scale: [1, 1, 0.55]
+        material: hilt_gold
+        smooth(angle: 45)
+    }
+
+    child "BackHandle" = box(0.06, 0.24, 0.10) {
+        at: [0, 0.04, -0.08]
+        material: shield_oak
+    }
+}

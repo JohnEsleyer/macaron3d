@@ -9,6 +9,7 @@ import (
 
 	"macaron/pkg/io"
 	"macaron/pkg/lang"
+	"macaron/pkg/mesh"
 	"macaron/pkg/project"
 )
 
@@ -18,7 +19,7 @@ func usage() {
 Usage:
   macaron init <name>              Create a new project (macaron.json + scene.mac)
   macaron check [file|dir|dev]     Validate a .mac scene and print mesh statistics
-  macaron build [file|dir|dev]     Compile a .mac scene headlessly into mesh.obj
+  macaron build [file|dir|dev]     Compile a .mac scene to OBJ, GLB, or glTF
   macaron view  [file|dir|dev]     Launch the live-preview viewer (macaron-view)
   macaron status [path|dev]        Show project manifest and script information
   macaron doctor [path|dev]        Validate project layout
@@ -26,6 +27,8 @@ Usage:
 
 Build options:
   macaron build scene.mac -o out.obj
+  macaron build . --glb          Export a game-ready .glb
+  macaron build . --gltf         Export an embedded .gltf
 
 Examples:
   macaron init watchtower
@@ -145,12 +148,23 @@ func main() {
 			os.Exit(1)
 		}
 		verts, faces := stats(res)
-		fmt.Printf("OK %s — scene %q: %d objects, %d verts, %d faces\n",
-			scriptPath, res.SceneName, len(res.Objects), verts, faces)
+		totalBones := 0
+		for _, r := range res.Rigs {
+			totalBones += len(r.Bones)
+			for _, issue := range r.Validate() {
+				fmt.Fprintln(os.Stderr, "warning:", issue)
+			}
+		}
+		for _, issue := range mesh.ValidateRigBindings(res.Objects, res.Rigs) {
+			fmt.Fprintln(os.Stderr, "warning:", issue)
+		}
+		fmt.Printf("OK %s — scene %q: %d objects, %d verts, %d faces, %d rigs (%d bones), %d anims\n",
+			scriptPath, res.SceneName, len(res.Objects), verts, faces, len(res.Rigs), totalBones, len(res.Anims))
 
 	case "build":
 		target := "."
 		outOverride := ""
+		formatOverride := ""
 		for i := 2; i < len(os.Args); i++ {
 			switch os.Args[i] {
 			case "-o", "--output":
@@ -160,6 +174,12 @@ func main() {
 				}
 				outOverride = os.Args[i+1]
 				i++
+			case "--glb":
+				formatOverride = ".glb"
+			case "--gltf":
+				formatOverride = ".gltf"
+			case "--obj":
+				formatOverride = ".obj"
 			default:
 				if !strings.HasPrefix(os.Args[i], "-") {
 					target = os.Args[i]
@@ -176,11 +196,27 @@ func main() {
 		if outOverride != "" {
 			outPath = outOverride
 		}
+		if formatOverride != "" {
+			ext := filepath.Ext(outPath)
+			if ext == "" {
+				outPath += formatOverride
+			} else {
+				outPath = strings.TrimSuffix(outPath, ext) + formatOverride
+			}
+		}
 		if err := os.MkdirAll(filepath.Dir(outPath), 0755); err != nil {
 			fmt.Fprintln(os.Stderr, "create output directory:", err)
 			os.Exit(1)
 		}
-		if err := io.ExportOBJ(outPath, res.Objects); err != nil {
+		switch strings.ToLower(filepath.Ext(outPath)) {
+		case ".glb":
+			err = io.ExportGLB(outPath, res.Objects, res.Rigs, res.Anims, proj.Root)
+		case ".gltf":
+			err = io.ExportGLTF(outPath, res.Objects, res.Rigs, res.Anims, proj.Root)
+		default:
+			err = io.ExportOBJ(outPath, res.Objects)
+		}
+		if err != nil {
 			fmt.Fprintln(os.Stderr, "export failed:", err)
 			os.Exit(1)
 		}

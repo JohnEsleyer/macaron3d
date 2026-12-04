@@ -59,6 +59,10 @@
         {
           "name": "storage.type.declaration.macaron",
           "match": "\\b(scene|camera|mat|obj|child|group|let|fn)\\b"
+        },
+        {
+          "name": "storage.type.rig.macaron",
+          "match": "\\b(rig|bone|anim|key|pose|ik)\\b"
         }
       ]
     },
@@ -74,7 +78,7 @@
       "patterns": [
         {
           "name": "support.function.mesh-op.macaron",
-          "match": "\\b(extrude|inset|subdivide|loopcut|delete_face|delete_edge|dissolve_edge|mirror|solidify|smooth|flat|uv_box|uv_planar|uv_pack|uv_swatch|weld|triangulate|translate|rotate_mesh|scale_mesh)\\b(?=\\s*\\()"
+          "match": "\\b(extrude|inset|subdivide|loopcut|delete_face|delete_edge|dissolve_edge|mirror|solidify|smooth|flat|uv_box|uv_planar|uv_pack|uv_swatch|weld|triangulate|translate|rotate_mesh|scale_mesh|skin|attach|weight|normalize_weights|mirror_bones)\\b(?=\\s*\\()"
         }
       ]
     },

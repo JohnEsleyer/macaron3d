@@ -154,3 +154,60 @@ func TestCompileSyntaxAndRuntimeErrorsHavePositions(t *testing.T) {
 		t.Fatalf("expected useful property error, got %v", err)
 	}
 }
+
+func TestCompileRigAnimationWithCommaSeparatedProps(t *testing.T) {
+	src := `
+rig "TestRig" {
+	bone "Root" { head: [0, 0, 0], tail: [0, 1, 0] },
+	bone "Limb" { parent: "Root", head: [0, 1, 0], tail: [0, 2, 0] },
+}
+
+obj "Body" = box(0.3, 1, 0.3) {
+	rig: TestRig,
+	attach(bone: "Limb"),
+}
+
+anim "Wave" {
+	rig: TestRig, fps: 30, duration: 1.0, loop: true,
+	key 0.0 {
+		ease: "smooth",
+		pose "Limb" { rot: [10, 0, 0], },
+		ik "Limb" { target: [0, 1, 0], pole: [0, 0, 1], chain: 2 },
+	}
+}
+`
+	res, err := Compile(src)
+	if err != nil {
+		t.Fatalf("Compile failed: %v", err)
+	}
+	if len(res.Rigs) != 1 || len(res.Rigs[0].Bones) != 2 {
+		t.Fatalf("want 1 rig with 2 bones, got %+v", res.Rigs)
+	}
+	if len(res.Anims) != 1 {
+		t.Fatalf("want 1 animation, got %d", len(res.Anims))
+	}
+	clip := res.Anims[0]
+	if clip.RigName != "TestRig" || len(clip.Keyframes) != 1 {
+		t.Fatalf("animation did not compile as expected: %+v", clip)
+	}
+	kf := clip.Keyframes[0]
+	seen := make(map[string]bool)
+	for _, b := range kf.Bones {
+		if seen[b.BoneName] {
+			t.Fatalf("duplicate baked bone entry %q: %+v", b.BoneName, kf)
+		}
+		seen[b.BoneName] = true
+	}
+	if len(kf.IKs) != 1 {
+		t.Fatalf("want 1 IK target, got %+v", kf)
+	}
+	weighted := 0
+	for _, v := range res.Objects[0].Mesh.Vertices {
+		if v.HasWeights {
+			weighted++
+		}
+	}
+	if weighted == 0 {
+		t.Errorf("attached object should have skin weights")
+	}
+}

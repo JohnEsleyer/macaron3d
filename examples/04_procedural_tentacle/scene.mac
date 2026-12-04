@@ -1,0 +1,116 @@
+// Procedural Tentacle — loop-generated 8-bone chain, tapered extrusions, smooth weights & wave clip
+scene "Procedural Tentacle" {
+    grid: true
+    bg: #0e1620
+}
+
+camera {
+    pos: [3.6, 2.8, 4.2]
+    target: [0, 1.8, 0]
+    fov: 45
+}
+
+mat tentacle_skin {
+    color: #9b4dca
+    roughness: 0.42
+    metallic: 0.05
+}
+
+mat rock_base {
+    color: #394452
+    roughness: 0.85
+}
+
+let num_bones = 8
+let seg_len = 0.44
+
+rig "TentacleRig" {
+    for i in 0..num_bones {
+        if i == 0 {
+            bone "Seg_0" {
+                head: [0, 0.15, 0]
+                tail: [0, 0.15 + seg_len, 0]
+                radius: 0.35
+            }
+        } else {
+            bone "Seg_" + i {
+                parent: "Seg_" + (i - 1)
+                tail: [0, 0.15 + (i + 1) * seg_len, 0]
+                radius: 0.35 - i * 0.03
+            }
+        }
+    }
+}
+
+// Static sea-rock pedestal
+obj "RockPedestal" = cylinder(0.9, 0.3, segments: 10) {
+    at: [0, 0.15, 0]
+    material: rock_base
+}
+
+// Tapering procedural tentacle built by inset + extrude loop
+obj "Tentacle" = box(0.62, 0.44, 0.62) {
+    at: [0, 0.37, 0]
+    material: tentacle_skin
+    for s in 0..7 {
+        inset(face: 4, factor: 0.13)
+        extrude(face: 4, dist: 0.44)
+    }
+    smooth(angle: 65)
+    rig: TentacleRig
+    skin(mode: "smooth", falloff: 2.4, max_influences: 4)
+    smooth_weights(iterations: 3, factor: 0.5)
+}
+
+anim "Wave" {
+    rig: TentacleRig
+    fps: 30
+    duration: 2.0
+    loop: true
+
+    key 0.0 {
+        ease: "smooth"
+        for i in 0..num_bones {
+            let phase = i * 0.55
+            pose "Seg_" + i {
+                rot: [sin(phase) * 14, 0, cos(phase) * 10]
+            }
+        }
+    }
+    key 0.5 {
+        ease: "smooth"
+        for i in 0..num_bones {
+            let phase = i * 0.55 + PI * 0.5
+            pose "Seg_" + i {
+                rot: [sin(phase) * 14, 0, cos(phase) * 10]
+            }
+        }
+    }
+    key 1.0 {
+        ease: "smooth"
+        for i in 0..num_bones {
+            let phase = i * 0.55 + PI
+            pose "Seg_" + i {
+                rot: [sin(phase) * 14, 0, cos(phase) * 10]
+            }
+        }
+    }
+    key 1.5 {
+        ease: "smooth"
+        for i in 0..num_bones {
+            let phase = i * 0.55 + PI * 1.5
+            pose "Seg_" + i {
+                rot: [sin(phase) * 14, 0, cos(phase) * 10]
+            }
+        }
+    }
+    key 2.0 {
+        ease: "smooth"
+        for i in 0..num_bones {
+            let phase = i * 0.55
+            pose "Seg_" + i {
+                rot: [sin(phase) * 14, 0, cos(phase) * 10]
+            }
+        }
+    }
+}

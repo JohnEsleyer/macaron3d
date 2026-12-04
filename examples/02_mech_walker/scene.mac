@@ -1,0 +1,224 @@
+// Heavy Mech Walker — rigid hard-surface bone attachment + IK-assisted leg walk
+scene "Mech Walker" {
+    grid: true
+    bg: #14181f
+}
+
+camera {
+    pos: [4.2, 2.6, 5.0]
+    target: [0, 1.3, 0]
+    fov: 45
+}
+
+mat hull_mat {
+    color: #5c6f82
+    roughness: 0.45
+    metallic: 0.55
+}
+
+mat dark_frame {
+    color: #262b33
+    roughness: 0.5
+    metallic: 0.75
+}
+
+mat hazard_mat {
+    color: #e89b1e
+    roughness: 0.35
+    metallic: 0.2
+}
+
+mat core_glow {
+    color: #ff4a2a
+    roughness: 0.15
+    metallic: 0.1
+}
+
+rig "MechRig" {
+    bone "Pelvis" {
+        head: [0, 1.25, 0]
+        tail: [0, 1.45, 0]
+    }
+    bone "Turret" {
+        parent: "Pelvis"
+        head: [0, 1.48, 0]
+        tail: [0, 2.10, 0]
+    }
+    bone "Arm_L" {
+        parent: "Turret"
+        head: [0.68, 1.80, 0]
+        tail: [0.78, 1.80, 0.55]
+    }
+    bone "Thigh_L" {
+        parent: "Pelvis"
+        head: [0.46, 1.25, 0]
+        tail: [0.54, 0.72, -0.18]
+    }
+    bone "Shin_L" {
+        parent: "Thigh_L"
+        tail: [0.54, 0.18, 0.05]
+    }
+    bone "Foot_L" {
+        parent: "Shin_L"
+        head: [0.54, 0.16, 0.05]
+        tail: [0.54, 0.05, 0.32]
+    }
+
+    mirror_bones(from: "_L", to: "_R", axis: X)
+}
+
+obj "PelvisBlock" = box(0.76, 0.32, 0.62) {
+    at: [0, 1.30, 0]
+    material: dark_frame
+    rig: MechRig
+    attach(bone: "Pelvis")
+}
+
+obj "CockpitHull" = box(0.96, 0.72, 1.05) {
+    at: [0, 1.82, 0.05]
+    material: hull_mat
+    inset(face: 0, factor: 0.22)
+    extrude(face: 0, dist: 0.18)
+    inset(face: 4, factor: 0.20)
+    extrude(face: 4, dist: 0.10)
+    rig: MechRig
+    attach(bone: "Turret")
+}
+
+obj "CanopyVisor" = box(0.56, 0.22, 0.12) {
+    at: [0, 1.88, 0.68]
+    material: core_glow
+    rig: MechRig
+    attach(bone: "Turret")
+}
+
+obj "TopStripe" = box(0.30, 0.06, 0.70) {
+    at: [0, 2.28, 0.02]
+    material: hazard_mat
+    rig: MechRig
+    attach(bone: "Turret")
+}
+
+for side in [-1, 1] {
+    let tag = "_R"
+    if side > 0 { tag = "_L" }
+
+    obj "WeaponPod" + tag = box(0.28, 0.30, 0.78) {
+        at: [side * 0.72, 1.80, 0.15]
+        material: hazard_mat
+        inset(face: 0, factor: 0.3)
+        extrude(face: 0, dist: 0.28)
+        rig: MechRig
+        attach(bone: "Arm" + tag)
+    }
+
+    obj "Barrel" + tag = cylinder(0.055, 0.55, segments: 10) {
+        at: [side * 0.72, 1.80, 0.85]
+        rot: [90, 0, 0]
+        material: dark_frame
+        rig: MechRig
+        attach(bone: "Arm" + tag)
+    }
+
+    obj "ThighStrut" + tag = box(0.22, 0.62, 0.26) {
+        at: [side * 0.50, 0.98, -0.09]
+        rot: [18, 0, 0]
+        material: hull_mat
+        rig: MechRig
+        attach(bone: "Thigh" + tag)
+    }
+
+    obj "ShinStrut" + tag = box(0.20, 0.60, 0.24) {
+        at: [side * 0.54, 0.45, -0.06]
+        rot: [-22, 0, 0]
+        material: dark_frame
+        inset(face: 0, factor: 0.25)
+        extrude(face: 0, dist: 0.06)
+        rig: MechRig
+        attach(bone: "Shin" + tag)
+    }
+
+    obj "FootPad" + tag = box(0.32, 0.16, 0.52) {
+        at: [side * 0.54, 0.08, 0.12]
+        material: hull_mat
+        inset(face: 4, factor: 0.2)
+        extrude(face: 4, dist: 0.05)
+        rig: MechRig
+        attach(bone: "Foot" + tag)
+    }
+}
+
+anim "Walk" {
+    rig: MechRig
+    fps: 30
+    duration: 1.2
+    loop: true
+
+    key 0.0 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0.03, 0], rot: [0, 0, -3] }
+        pose "Turret" { rot: [2, -6, 0] }
+        ik "Shin_L" { target: [0.54, 0.26, 0.34], pole: [0.54, 0.85, -1.0], chain: 2 }
+        ik "Shin_R" { target: [-0.54, 0.18, -0.22], pole: [-0.54, 0.85, -1.0], chain: 2 }
+    }
+    key 0.3 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, -0.04, 0], rot: [0, 0, 0] }
+        pose "Turret" { rot: [5, 0, 0] }
+        ik "Shin_L" { target: [0.54, 0.18, 0.05], pole: [0.54, 0.85, -1.0], chain: 2 }
+        ik "Shin_R" { target: [-0.54, 0.34, 0.06], pole: [-0.54, 0.85, -1.0], chain: 2 }
+    }
+    key 0.6 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0.03, 0], rot: [0, 0, 3] }
+        pose "Turret" { rot: [2, 6, 0] }
+        ik "Shin_L" { target: [0.54, 0.18, -0.22], pole: [0.54, 0.85, -1.0], chain: 2 }
+        ik "Shin_R" { target: [-0.54, 0.26, 0.34], pole: [-0.54, 0.85, -1.0], chain: 2 }
+    }
+    key 0.9 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, -0.04, 0], rot: [0, 0, 0] }
+        pose "Turret" { rot: [5, 0, 0] }
+        ik "Shin_L" { target: [0.54, 0.34, 0.06], pole: [0.54, 0.85, -1.0], chain: 2 }
+        ik "Shin_R" { target: [-0.54, 0.18, 0.05], pole: [-0.54, 0.85, -1.0], chain: 2 }
+    }
+    key 1.2 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0.03, 0], rot: [0, 0, -3] }
+        pose "Turret" { rot: [2, -6, 0] }
+        ik "Shin_L" { target: [0.54, 0.26, 0.34], pole: [0.54, 0.85, -1.0], chain: 2 }
+        ik "Shin_R" { target: [-0.54, 0.18, -0.22], pole: [-0.54, 0.85, -1.0], chain: 2 }
+    }
+}
+
+anim "Scan" {
+    rig: MechRig
+    fps: 30
+    duration: 2.4
+    loop: true
+
+    key 0.0 {
+        ease: "smooth"
+        pose "Turret" { rot: [0, 0, 0] }
+        pose "Arm_L" { rot: [0, 0, 0] }
+        pose "Arm_R" { rot: [0, 0, 0] }
+    }
+    key 0.8 {
+        ease: "smooth"
+        pose "Turret" { rot: [0, 32, 0] }
+        pose "Arm_L" { rot: [-12, 0, 0] }
+        pose "Arm_R" { rot: [8, 0, 0] }
+    }
+    key 1.6 {
+        ease: "smooth"
+        pose "Turret" { rot: [0, -32, 0] }
+        pose "Arm_L" { rot: [8, 0, 0] }
+        pose "Arm_R" { rot: [-12, 0, 0] }
+    }
+    key 2.4 {
+        ease: "smooth"
+        pose "Turret" { rot: [0, 0, 0] }
+        pose "Arm_L" { rot: [0, 0, 0] }
+        pose "Arm_R" { rot: [0, 0, 0] }
+    }
+}

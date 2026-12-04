@@ -94,6 +94,48 @@ type IfStmt struct {
 
 type ExprStmt struct{ Expr Expr }
 
+type RigStmt struct {
+	Name Expr
+	Body []Stmt
+	Line int
+	Col  int
+}
+
+type BoneStmt struct {
+	Name Expr
+	Body []Stmt
+	Line int
+	Col  int
+}
+
+type AnimStmt struct {
+	Name Expr
+	Body []Stmt
+	Line int
+	Col  int
+}
+
+type KeyStmt struct {
+	Time Expr
+	Body []Stmt
+	Line int
+	Col  int
+}
+
+type PoseStmt struct {
+	Bone Expr
+	Body []Stmt
+	Line int
+	Col  int
+}
+
+type IKStmt struct {
+	Bone Expr
+	Body []Stmt
+	Line int
+	Col  int
+}
+
 func (SceneStmt) stmtNode()  {}
 func (CameraStmt) stmtNode() {}
 func (MatStmt) stmtNode()    {}
@@ -106,6 +148,12 @@ func (ReturnStmt) stmtNode() {}
 func (ForStmt) stmtNode()    {}
 func (IfStmt) stmtNode()     {}
 func (ExprStmt) stmtNode()   {}
+func (RigStmt) stmtNode()    {}
+func (BoneStmt) stmtNode()   {}
+func (AnimStmt) stmtNode()   {}
+func (KeyStmt) stmtNode()    {}
+func (PoseStmt) stmtNode()   {}
+func (IKStmt) stmtNode()     {}
 
 type NumberLit struct {
 	Val  float64

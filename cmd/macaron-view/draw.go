@@ -1,12 +1,57 @@
 package main
 
 import (
+	"strings"
+
 	rl "github.com/gen2brain/raylib-go/raylib"
 
 	"macaron/pkg/engine"
+	"macaron/pkg/mesh"
 )
 
 func (v *ViewerTool) Draw3D(ctx *engine.Context) {
+	if v.ShowBones && len(ctx.Rigs) > 0 {
+		var clip *mesh.AnimationClip
+		if v.ActiveAnimIdx >= 0 && v.ActiveAnimIdx < len(ctx.Anims) {
+			clip = &ctx.Anims[v.ActiveAnimIdx]
+		}
+		for ri := range ctx.Rigs {
+			rig := &ctx.Rigs[ri]
+			var pose *mesh.SkeletonPose
+			if clip != nil && clip.RigName == rig.Name {
+				pose = mesh.EvaluatePose(rig, clip, v.AnimTime)
+			} else {
+				pose = mesh.NewRestPose(rig)
+			}
+			for bi := range rig.Bones {
+				col := rl.NewColor(90, 225, 210, 235)
+				name := rig.Bones[bi].Name
+				if strings.Contains(name, "_L") {
+					col = rl.NewColor(85, 175, 255, 235)
+				} else if strings.Contains(name, "_R") {
+					col = rl.NewColor(255, 110, 100, 235)
+				}
+				if ri == v.SelectedRig && bi == v.SelectedBone {
+					col = rl.NewColor(255, 205, 55, 255)
+				}
+				if bi < len(pose.Bones) {
+					h := pose.Bones[bi].HeadWorld
+					t := pose.Bones[bi].TailWorld
+					rl.DrawLine3D(h, t, col)
+					rl.DrawSphere(h, 0.035, col)
+					rl.DrawSphere(t, 0.025, col)
+					pIdx := rig.Bones[bi].Parent
+					if pIdx >= 0 && pIdx < len(pose.Bones) {
+						ph := pose.Bones[pIdx].TailWorld
+						if rl.Vector3Distance(ph, h) > 1e-3 {
+							rl.DrawLine3D(ph, h, rl.NewColor(col.R, col.G, col.B, 95))
+						}
+					}
+				}
+			}
+		}
+	}
+
 	obj := ctx.ActiveObject()
 	if obj == nil {
 		return

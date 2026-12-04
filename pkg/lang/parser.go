@@ -73,7 +73,7 @@ func (p *Parser) parseBlock(inObj bool) ([]Stmt, error) {
 	}
 	var stmts []Stmt
 	for p.cur().Type != TokRBrace && p.cur().Type != TokEOF {
-		if p.cur().Type == TokSemi {
+		if p.cur().Type == TokSemi || p.cur().Type == TokComma {
 			p.advance()
 			continue
 		}
@@ -120,6 +120,18 @@ func (p *Parser) parsePropBlock() ([]Prop, error) {
 
 func (p *Parser) parseStmt(inObj bool) (Stmt, error) {
 	t := p.cur()
+	// Contextual property keys: inside a block, any name-like token followed
+	// by ':' is a property (e.g. `rig:`, `bone:`, `key:`), even when the same
+	// word is also a statement keyword.
+	if inObj && t.Type.IsNameLike() && p.peek(1).Type == TokColon {
+		id := p.advance()
+		p.advance()
+		val, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		return PropStmt{Prop: Prop{Name: id.Lit, Val: val, Line: id.Line, Col: id.Col}}, nil
+	}
 	switch t.Type {
 	case TokScene:
 		p.advance()
@@ -178,6 +190,78 @@ func (p *Parser) parseStmt(inObj bool) (Stmt, error) {
 			return nil, fmt.Errorf("%s:%d:%d: obj %q needs a mesh initializer or a body", t.Pos(), t.Line, t.Col, t.Lit)
 		}
 		return ObjStmt{Name: nameExpr, MeshExpr: meshExpr, IsGroup: isGroup, Body: body, Line: t.Line, Col: t.Col}, nil
+
+	case TokRig:
+		p.advance()
+		nameExpr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		body, err := p.parseBlock(true)
+		if err != nil {
+			return nil, err
+		}
+		return RigStmt{Name: nameExpr, Body: body, Line: t.Line, Col: t.Col}, nil
+
+	case TokBone:
+		p.advance()
+		nameExpr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		body, err := p.parseBlock(true)
+		if err != nil {
+			return nil, err
+		}
+		return BoneStmt{Name: nameExpr, Body: body, Line: t.Line, Col: t.Col}, nil
+
+	case TokAnim:
+		p.advance()
+		nameExpr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		body, err := p.parseBlock(true)
+		if err != nil {
+			return nil, err
+		}
+		return AnimStmt{Name: nameExpr, Body: body, Line: t.Line, Col: t.Col}, nil
+
+	case TokKey:
+		p.advance()
+		timeExpr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		body, err := p.parseBlock(true)
+		if err != nil {
+			return nil, err
+		}
+		return KeyStmt{Time: timeExpr, Body: body, Line: t.Line, Col: t.Col}, nil
+
+	case TokPose:
+		p.advance()
+		boneExpr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		body, err := p.parseBlock(true)
+		if err != nil {
+			return nil, err
+		}
+		return PoseStmt{Bone: boneExpr, Body: body, Line: t.Line, Col: t.Col}, nil
+
+	case TokIK:
+		p.advance()
+		boneExpr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		body, err := p.parseBlock(true)
+		if err != nil {
+			return nil, err
+		}
+		return IKStmt{Bone: boneExpr, Body: body, Line: t.Line, Col: t.Col}, nil
 
 	case TokLet:
 		p.advance()
@@ -284,8 +368,8 @@ func (p *Parser) parseStmt(inObj bool) (Stmt, error) {
 		}
 		return IfStmt{Cond: cond, Then: thenBody, Else: elseBody, Line: t.Line, Col: t.Col}, nil
 
-	case TokIdent:
-		if inObj && p.peek(1).Type == TokColon {
+	default:
+		if inObj && t.Type.IsNameLike() && p.peek(1).Type == TokColon {
 			id := p.advance()
 			p.advance()
 			val, err := p.parseExpr()
@@ -294,7 +378,7 @@ func (p *Parser) parseStmt(inObj bool) (Stmt, error) {
 			}
 			return PropStmt{Prop: Prop{Name: id.Lit, Val: val, Line: id.Line, Col: id.Col}}, nil
 		}
-		if p.peek(1).Type == TokAssign {
+		if t.Type == TokIdent && p.peek(1).Type == TokAssign {
 			id := p.advance()
 			p.advance()
 			val, err := p.parseExpr()
@@ -480,7 +564,7 @@ func (p *Parser) parseCallArgs() ([]CallArg, error) {
 	for p.cur().Type != TokRParen && p.cur().Type != TokEOF {
 		t := p.cur()
 		name := ""
-		if t.Type == TokIdent && p.peek(1).Type == TokColon {
+		if t.Type.IsNameLike() && p.peek(1).Type == TokColon {
 			name = t.Lit
 			p.advance()
 			p.advance()

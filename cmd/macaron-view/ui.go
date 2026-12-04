@@ -26,6 +26,9 @@ func (v *ViewerTool) DrawUI(ctx *engine.Context) {
 			if imgui.MenuItemBool("Export OBJ (Ctrl+S)") {
 				_ = v.OnSave(ctx)
 			}
+			if imgui.MenuItemBool("Export GLB") {
+				_ = v.OnExportGLB(ctx)
+			}
 			imgui.Separator()
 			imgui.MenuItemBoolPtr("Face/Edge/Vertex Index Probe (I)", "", &v.ShowIndexProbe)
 			imgui.MenuItemBoolPtr("Vertex Normals (N)", "", &v.ShowNormals)
@@ -61,6 +64,10 @@ func (v *ViewerTool) DrawUI(ctx *engine.Context) {
 			if imgui.Button("Export OBJ") {
 				_ = v.OnSave(ctx)
 			}
+			imgui.SameLine()
+			if imgui.Button("Export GLB") {
+				_ = v.OnExportGLB(ctx)
+			}
 			imgui.Separator()
 
 			for i := range ctx.Objects {
@@ -82,6 +89,48 @@ func (v *ViewerTool) DrawUI(ctx *engine.Context) {
 			}
 			if len(ctx.Objects) == 0 {
 				imgui.TextDisabled("No objects — declare an obj in scene.mac")
+			}
+
+			if len(ctx.Rigs) > 0 {
+				imgui.Separator()
+				if imgui.CollapsingHeaderTreeNodeFlags("Rigs") {
+					for ri := range ctx.Rigs {
+						rig := &ctx.Rigs[ri]
+						label := fmt.Sprintf("%s (%d bones)##rig_%d", rig.Name, len(rig.Bones), ri)
+						if imgui.SelectableBool(label) {
+							v.SelectedRig = ri
+							v.SelectedBone = -1
+						}
+						if v.SelectedRig == ri {
+							for bi := range rig.Bones {
+								boneLabel := fmt.Sprintf("  %s##bone_%d_%d", rig.Bones[bi].Name, ri, bi)
+								if imgui.SelectableBool(boneLabel) {
+									v.SelectedBone = bi
+								}
+							}
+						}
+					}
+				}
+			}
+
+			if len(ctx.Anims) > 0 {
+				imgui.Separator()
+				if imgui.CollapsingHeaderTreeNodeFlags("Animations") {
+					if imgui.SelectableBool("Bind Pose") {
+						v.ActiveAnimIdx = -1
+						v.AnimTime = 0
+						v.Playing = false
+					}
+					for ai := range ctx.Anims {
+						clip := &ctx.Anims[ai]
+						label := fmt.Sprintf("%s (%.1fs)##anim_%d", clip.Name, clip.Duration, ai)
+						if imgui.SelectableBool(label) {
+							v.ActiveAnimIdx = ai
+							v.AnimTime = 0
+							v.Playing = true
+						}
+					}
+				}
 			}
 		}
 		imgui.End()
@@ -115,6 +164,35 @@ func (v *ViewerTool) DrawUI(ctx *engine.Context) {
 				if obj.Material.TexturePath != "" {
 					imgui.Text("texture: " + obj.Material.TexturePath)
 				}
+				if obj.RigName != "" {
+					weighted := 0
+					for _, vx := range obj.Mesh.Vertices {
+						if vx.HasWeights {
+							weighted++
+						}
+					}
+					imgui.TextColored(imgui.NewVec4(0.55, 0.9, 1.0, 1.0), "Rig: "+obj.RigName)
+					imgui.Text(fmt.Sprintf("Weighted verts: %d / %d", weighted, len(obj.Mesh.Vertices)))
+					if obj.AttachedBone != "" {
+						imgui.Text("Attached bone: " + obj.AttachedBone)
+					}
+				}
+				if v.SelectedRig >= 0 && v.SelectedRig < len(ctx.Rigs) {
+					rig := &ctx.Rigs[v.SelectedRig]
+					if v.SelectedBone >= 0 && v.SelectedBone < len(rig.Bones) {
+						b := rig.Bones[v.SelectedBone]
+						parent := "(root)"
+						if b.Parent >= 0 && b.Parent < len(rig.Bones) {
+							parent = rig.Bones[b.Parent].Name
+						}
+						imgui.Separator()
+						imgui.TextColored(imgui.NewVec4(1.0, 0.82, 0.28, 1.0), "Bone: "+b.Name)
+						imgui.Text("Parent: " + parent)
+						imgui.Text(fmt.Sprintf("Length: %.3f", b.Length))
+						imgui.Text(fmt.Sprintf("Head: [%.3f, %.3f, %.3f]", b.Head.X, b.Head.Y, b.Head.Z))
+						imgui.Text(fmt.Sprintf("Tail: [%.3f, %.3f, %.3f]", b.Tail.X, b.Tail.Y, b.Tail.Z))
+					}
+				}
 				imgui.Separator()
 				imgui.TextColored(imgui.NewVec4(0.35, 0.85, 1.0, 1.0), "Hovered topology IDs:")
 				imgui.Text(fmt.Sprintf("  Face: %d", ctx.HoveredFace))
@@ -140,8 +218,91 @@ func (v *ViewerTool) DrawUI(ctx *engine.Context) {
 			imgui.TextColored(imgui.NewVec4(1.0, 0.75, 0.3, 1.0), "Mesh operations (inside obj):")
 			imgui.TextWrapped("extrude(face: 4, dist: 0.5)\ninset(face: 4, factor: 0.2)\nsubdivide(face: 0)  loopcut(edge: 0, cuts: 2)\nmirror(axis: X)  solidify(thickness: 0.1)\nsmooth(angle: 45)  flat()\nuv_box(scale: 1)  uv_pack(margin: 0.02)\ntranslate(x,y,z)  rotate_mesh(x,y,z)\nscale_mesh(x,y,z)\nweld(tolerance: 0.001)  triangulate()")
 			imgui.Spacing()
+			imgui.TextColored(imgui.NewVec4(1.0, 0.55, 0.85, 1.0), "Rigging & Animation:")
+			imgui.TextWrapped("rig \"Name\" { bone \"Root\" { head:[0,0,0] tail:[0,1,0] } mirror_bones(from:\"_L\", to:\"_R\", axis:X) }\nobj { rig: Name  skin(mode:\"smooth\", falloff:2.5)  attach(bone:\"Head\")  weight(bone:\"Arm\", center:[...], radius:0.4) }\nanim \"Clip\" { rig: Name  fps: 30  duration: 1.0  loop: true  key 0.5 { pose \"Bone\" { rot:[x,y,z] } ik \"Shin_L\" { target:[...], pole:[...], chain:2 } } }")
+			imgui.Spacing()
 			imgui.TextColored(imgui.NewVec4(0.5, 0.9, 0.5, 1.0), "Structure:")
 			imgui.TextWrapped("scene, camera, mat, obj, child, group\nlet, fn, for, in, if, else, return\nColors: #RGB, #RRGGBB, #RRGGBBAA")
+		}
+		imgui.End()
+	}
+
+	if len(ctx.Anims) > 0 {
+		barW := float32(690)
+		if barW > displaySize.X-40 {
+			barW = displaySize.X - 40
+		}
+		barX := (displaySize.X - barW) * 0.5
+		barY := displaySize.Y - 104
+		imgui.SetNextWindowPosV(imgui.NewVec2(barX, barY), imgui.CondAlways, imgui.NewVec2(0, 0))
+		imgui.SetNextWindowSizeV(imgui.NewVec2(barW, 66), imgui.CondAlways)
+		barFlags := imgui.WindowFlagsNoTitleBar |
+			imgui.WindowFlagsNoResize |
+			imgui.WindowFlagsNoMove |
+			imgui.WindowFlagsNoSavedSettings |
+			imgui.WindowFlagsNoCollapse
+		if imgui.BeginV("##AnimationTransport", nil, barFlags) {
+			playLabel := "Play [Space]"
+			if v.Playing {
+				playLabel = "Pause [Space]"
+			}
+			if imgui.Button(playLabel) {
+				v.Playing = !v.Playing
+				if v.ActiveAnimIdx < 0 && len(ctx.Anims) > 0 {
+					v.ActiveAnimIdx = 0
+					v.AnimTime = 0
+				}
+			}
+			imgui.SameLine()
+			if imgui.Button("[") {
+				v.cycleAnim(ctx, -1)
+			}
+			imgui.SameLine()
+			preview := "Bind Pose"
+			if v.ActiveAnimIdx >= 0 && v.ActiveAnimIdx < len(ctx.Anims) {
+				preview = ctx.Anims[v.ActiveAnimIdx].Name
+			}
+			imgui.SetNextItemWidth(170)
+			if imgui.BeginCombo("##clip", preview) {
+				if imgui.SelectableBool("Bind Pose") {
+					v.ActiveAnimIdx = -1
+					v.AnimTime = 0
+					v.Playing = false
+				}
+				for ai := range ctx.Anims {
+					if imgui.SelectableBool(ctx.Anims[ai].Name) {
+						v.ActiveAnimIdx = ai
+						v.AnimTime = 0
+						v.Playing = true
+					}
+				}
+				imgui.EndCombo()
+			}
+			imgui.SameLine()
+			if imgui.Button("]") {
+				v.cycleAnim(ctx, 1)
+			}
+			imgui.SameLine()
+			imgui.SetNextItemWidth(110)
+			imgui.SliderFloat("##speed", &v.PlaybackSpeed, 0.25, 2.0)
+			imgui.SameLine()
+			imgui.Checkbox("Bones [B]", &v.ShowBones)
+
+			maxDur := float32(1)
+			if v.ActiveAnimIdx >= 0 && v.ActiveAnimIdx < len(ctx.Anims) {
+				c := &ctx.Anims[v.ActiveAnimIdx]
+				maxDur = c.Duration
+				if maxDur <= 0 && len(c.Keyframes) > 0 {
+					maxDur = c.Keyframes[len(c.Keyframes)-1].Time
+				}
+				if maxDur <= 0 {
+					maxDur = 1
+				}
+			}
+			imgui.SetNextItemWidth(barW - 130)
+			imgui.SliderFloat("##time", &v.AnimTime, 0, maxDur)
+			imgui.SameLine()
+			imgui.Text(fmt.Sprintf("%.2fs", v.AnimTime))
 		}
 		imgui.End()
 	}

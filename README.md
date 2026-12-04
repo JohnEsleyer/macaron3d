@@ -4,12 +4,13 @@
 
 Macaron is a small 3D engine built around a single text file. You write a `.mac`
 scene, `macaron-view` shows it live, and `macaron` compiles the same scene
-headlessly to a standard OBJ. No interactive modeling tools, no proprietary
-project format, no hidden state: the script is the model.
+headlessly to a standard OBJ or game-ready glTF 2.0 (`.glb` / `.gltf`). No
+interactive modeling tools, no proprietary project format, no hidden state: the
+script is the model.
 
 ```
 scene.mac  ──►  macaron-view  ──►  live 3D preview
-           └─►  macaron build ──►  mesh.obj
+           └─►  macaron build ──►  mesh.obj / scene.glb / scene.gltf
 ```
 
 The language is designed to be small enough for humans to read in one sitting
@@ -24,9 +25,9 @@ and regular enough for AI assistants to generate reliably.
 | `macaron` | Project manager and headless compiler: `init`, `check`, `build`, `view`, `status`, `doctor`, `dev` |
 | `macaron-view` | Read-only live-preview viewer with hot reload, camera controls, outliner, inspector, and topology probe |
 
-Shared Go packages under `pkg/` provide the language, mesh kernel, OBJ I/O,
-camera, renderer, and engine loop. The VS Code extension lives in
-`editors/vscode-macaron/`.
+Shared Go packages under `pkg/` provide the language, mesh kernel, rigging and
+animation, OBJ / glTF I/O, camera, renderer, and engine loop. The VS Code
+extension lives in `editors/vscode-macaron/`.
 
 ---
 
@@ -119,9 +120,34 @@ Build the mesh without opening a window:
 
 ```bash
 macaron check .                     # validate + print object/vertex/face counts
-macaron build .                     # writes mesh.obj from macaron.json
+macaron build .                     # writes the mesh path from macaron.json
 macaron build scene.mac -o out.obj  # explicit input and output
+macaron build . --glb               # game-ready binary glTF with rigs + clips
+macaron build . --gltf              # embedded JSON glTF
 ```
+
+The output format follows the file extension (`.obj`, `.glb`, `.gltf`) or the
+`--obj` / `--glb` / `--gltf` flag. Rigged scenes export skeletons, bind poses,
+skinning weights, and animation clips.
+
+### Example projects
+
+Six complete projects live under `examples/`, covering characters, mechs,
+props, procedural rigs, and dioramas:
+
+```bash
+macaron-view examples/01_stylized_character
+macaron build examples/01_stylized_character
+```
+
+| Example | Highlights |
+|---------|------------|
+| `01_stylized_character` | Humanoid rig, skinning, walk / idle / wave clips |
+| `02_mech_walker` | Mechanical hierarchy and IK-assisted leg walk |
+| `03_treasure_chest` | Lid rig with a hinged opening animation |
+| `04_procedural_tentacle` | Loop-generated 8-bone chain, smooth skin, wave clip |
+| `05_watchtower_diorama` | Scene composition with an animated beacon rig |
+| `06_sword_and_shield` | Static game props showing glTF material export |
 
 ---
 
@@ -303,6 +329,84 @@ These are called inside an object body and modify its mesh in place:
 Use the viewer's **Index Probe** (`I`) to read face, edge, and vertex IDs under
 the cursor while authoring operations.
 
+### Rigging, skinning, and animation
+
+A `rig` declares a bone hierarchy. Bones inherit their parent's transform;
+`mirror_bones` can generate the opposite side automatically.
+
+```mac
+rig "HeroRig" {
+    bone "Pelvis" {
+        head: [0, 0.9, 0]
+        tail: [0, 1.1, 0]
+    }
+    bone "Spine" {
+        parent: "Pelvis"
+        tail: [0, 1.4, 0]
+    }
+    bone "UpperArm_L" {
+        parent: "Spine"
+        head: [0.3, 1.35, 0]
+        tail: [0.65, 1.1, 0]
+    }
+    mirror_bones(from: "_L", to: "_R", axis: X)
+}
+```
+
+Bone properties: `head`, `tail`, `parent`, `roll`, `radius`, `weight`, and
+`deform`.
+
+Bind a mesh to a rig by naming it in the object body, then choose `skin`
+(automatic smooth weights) or `attach` (rigid to one bone):
+
+```mac
+obj "Torso" = box(0.5, 0.8, 0.3) {
+    rig: HeroRig
+    skin(mode: "smooth", falloff: 2.5, max_influences: 4)
+}
+
+obj "Helmet" = sphere(0.2) {
+    rig: HeroRig
+    attach(bone: "Head")
+}
+```
+
+Additional weighting helpers: `weight(bone: "Name", center: [x, y, z],
+radius: r, strength: s)`, `smooth_weights(iterations: 2, factor: 0.5)` for
+Laplacian weight smoothing across connected vertices, `prune_weights(threshold:
+0.01)` to drop noisy micro-influences, and `normalize_weights()`. Deferred
+weight operations run in the order written, after `skin()` / `attach()`, on the
+bind mesh.
+
+`macaron check` validates rigs as well as scripts, reporting duplicate bone
+names, invalid parent links, zero-length bones, and unweighted rigged vertices.
+
+Animation clips target a rig with `fps`, `duration`, `loop`, and keyframes.
+Each `key` holds `pose` rotations/translations and optional `ik` targets, which
+are baked into FK rotations on export:
+
+```mac
+anim "Walk" {
+    rig: HeroRig
+    fps: 30
+    duration: 1.0
+    loop: true
+
+    key 0.0 {
+        ease: "smooth"
+        pose "Spine" { rot: [0, 0, -4] }
+        ik "Shin_L" { target: [0.17, 0.1, 0.3], pole: [0.17, 0.55, 1], chain: 2 }
+    }
+    key 0.5 {
+        ease: "smooth"
+        pose "Spine" { rot: [0, 0, 4] }
+    }
+}
+```
+
+Pose properties are `rot`, `pos`, and `scale`. GLB/glTF export includes the
+skeleton, bind pose, skin weights, and all clips.
+
 ### Built-in functions
 
 Math: `sin`, `cos`, `tan`, `abs`, `sqrt`, `floor`, `ceil`, `round`, `rad`,
@@ -333,9 +437,12 @@ of sync with the source.
 | Left click | Select object |
 | `F` | Focus selected object |
 | `F5` | Reload script now |
-| `Ctrl+S` | Export `mesh.obj` and save the manifest |
+| `Ctrl+S` | Export the manifest mesh path (OBJ / GLB / glTF) and save the manifest |
 | `Z` | Cycle Studio / Wireframe / X-Ray shading |
 | `I` | Toggle face/edge/vertex index probe |
+| `B` | Toggle skeleton / bone overlay |
+| `Space` | Play or pause the current animation clip |
+| `[` / `]` | Cycle to the previous / next animation clip |
 | `N` | Toggle vertex normals |
 | `G` | Toggle grid / axis markers |
 | `Tab` | Toggle Zen mode (hide panels) |
@@ -392,7 +499,7 @@ involved.
 ```text
 macaron init <name>              Create a project (macaron.json + scene.mac)
 macaron check [file|dir|dev]     Validate a scene and print mesh statistics
-macaron build [file|dir|dev]     Compile a scene to OBJ
+macaron build [file|dir|dev]     Compile a scene to OBJ, GLB, or glTF
 macaron view  [file|dir|dev]     Launch macaron-view
 macaron status [path|dev]        Show manifest and script information
 macaron doctor [path|dev]        Validate project layout
@@ -403,7 +510,13 @@ macaron dev                      Show status for playground/
 
 ```text
 macaron build scene.mac -o out.obj
+macaron build . --glb
+macaron build . --gltf
 ```
+
+The output format is inferred from the output extension or selected with
+`--obj`, `--glb`, or `--gltf`. Animated and rigged scenes should be exported as
+GLB or glTF so skeletons, skin weights, and animation clips are preserved.
 
 Project commands accept a directory, a `.mac` file (its parent project is used),
 or `dev` / `--dev` to resolve the repository's `playground/` directory.
@@ -427,10 +540,10 @@ or `dev` / `--dev` to resolve the repository's `playground/` directory.
 | Field | Meaning |
 |-------|---------|
 | `script` | Scene source compiled by the viewer and CLI (default `scene.mac`) |
-| `mesh` | OBJ output path (default `mesh.obj`) |
+| `mesh` | Output path (default `mesh.obj`); `.glb` / `.gltf` enable rig + clip export |
 | `materials` | Optional per-object material assignments, keyed by object name |
 
-The `.mac` script is authoritative. `mesh.obj` is a build artifact that any
+The `.mac` script is authoritative. The mesh path is a build artifact that any
 standard 3D application can import; commit it or ignore it as you prefer.
 
 ---
@@ -444,8 +557,8 @@ macaron/
 │   └── macaron-view/        # live-preview viewer
 ├── pkg/
 │   ├── lang/                # .mac lexer, parser, AST, evaluator
-│   ├── mesh/                # mesh data, primitives, operations, raycasting
-│   ├── io/                  # OBJ import/export
+│   ├── mesh/                # mesh data, primitives, operations, rigging, raycasting
+│   ├── io/                  # OBJ import/export, glTF 2.0 export
 │   ├── project/             # manifest and scaffolding
 │   ├── engine/              # raylib + cimgui application loop
 │   ├── render/              # grid, shading, mesh drawing
@@ -454,6 +567,7 @@ macaron/
 │   └── undo/                # history stack
 ├── editors/
 │   └── vscode-macaron/      # language extension, snippets, theme
+├── examples/                # six ready-to-run game-asset projects
 ├── install.sh
 └── go.mod
 ```
@@ -477,7 +591,8 @@ go run ./cmd/macaron-view /tmp/demo
 ```
 
 The language is covered by tests in `pkg/lang/lang_test.go`, including loops,
-functions, hierarchy, mesh operations, materials, and error positions.
+functions, hierarchy, mesh operations, materials, and error positions. Rigging,
+animation, and glTF export have dedicated tests in `pkg/mesh` and `pkg/io`.
 
 To modify the VS Code extension, edit files under `editors/vscode-macaron/`
 and re-run `./install.sh` (or copy the folder again), then reload VS Code.

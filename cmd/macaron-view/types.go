@@ -37,6 +37,16 @@ type ViewerTool struct {
 	HoveredEdge int
 	HoveredVert int
 
+	// Skeleton and animation playback state.
+	ShowBones     bool
+	ActiveAnimIdx int // -1 = Bind Pose
+	Playing       bool
+	AnimTime      float32
+	PlaybackSpeed float32
+	LoopAnim      bool
+	SelectedRig   int
+	SelectedBone  int
+
 	BannerMsg   string
 	BannerTimer float32
 }
@@ -52,8 +62,11 @@ func (v *ViewerTool) Shortcuts() []engine.ShortcutHelp {
 		{Key: "N", Description: "Toggle vertex normal rays"},
 		{Key: "G", Description: "Toggle viewport grid"},
 		{Key: "F", Description: "Focus camera on the selected object"},
+		{Key: "B", Description: "Toggle skeleton bones overlay"},
+		{Key: "Space", Description: "Play / Pause active animation"},
+		{Key: "[ / ]", Description: "Cycle animation clips"},
 		{Key: "Tab", Description: "Toggle Zen mode (hide or show panels)"},
-		{Key: "Ctrl + S", Description: "Export the compiled scene to mesh.obj"},
+		{Key: "Ctrl + S", Description: "Export the scene to the manifest mesh path"},
 		{Key: "LMB (Viewport)", Description: "Select an object to inspect"},
 	}
 }

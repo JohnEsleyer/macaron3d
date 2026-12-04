@@ -5,12 +5,14 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	rl "github.com/gen2brain/raylib-go/raylib"
 
 	"macaron/pkg/engine"
+	"macaron/pkg/io"
 	"macaron/pkg/lang"
 	"macaron/pkg/mesh"
 )
@@ -23,6 +25,14 @@ func (v *ViewerTool) Init(ctx *engine.Context) error {
 	v.HoveredEdge = -1
 	v.HoveredVert = -1
 	v.ShadingIdx = 0
+	v.ShowBones = true
+	v.ActiveAnimIdx = -1
+	v.Playing = false
+	v.AnimTime = 0
+	v.PlaybackSpeed = 1.0
+	v.LoopAnim = true
+	v.SelectedRig = -1
+	v.SelectedBone = -1
 
 	if v.ScriptOverride != "" {
 		v.ScriptPath = v.ScriptOverride
@@ -95,6 +105,20 @@ func (v *ViewerTool) Update(ctx *engine.Context, dt float32) {
 			ctx.ShowAxisUnits = !ctx.ShowAxisUnits
 		case ctx.IsKeyTriggered(rl.KeyF):
 			v.focusCamera(ctx)
+		case ctx.IsKeyTriggered(rl.KeyB):
+			v.ShowBones = !v.ShowBones
+			v.showBanner(fmt.Sprintf("Bones: %v", v.ShowBones))
+		case ctx.IsKeyTriggered(rl.KeySpace):
+			v.Playing = !v.Playing
+			if v.ActiveAnimIdx < 0 && len(ctx.Anims) > 0 {
+				v.ActiveAnimIdx = 0
+				v.AnimTime = 0
+			}
+			v.showBanner(fmt.Sprintf("Playback: %v", v.Playing))
+		case ctx.IsKeyTriggered(rl.KeyLeftBracket):
+			v.cycleAnim(ctx, -1)
+		case ctx.IsKeyTriggered(rl.KeyRightBracket):
+			v.cycleAnim(ctx, 1)
 		case ctx.IsKeyTriggered(rl.KeyTab):
 			v.toggleZenMode()
 		}
@@ -112,6 +136,80 @@ func (v *ViewerTool) Update(ctx *engine.Context, dt float32) {
 
 	if allowMouse && rl.IsMouseButtonPressed(rl.MouseButtonLeft) && !ctx.AltDown() {
 		v.pickObject(ctx)
+	}
+
+	v.updateSkinning(ctx, dt)
+}
+
+func (v *ViewerTool) cycleAnim(ctx *engine.Context, dir int) {
+	n := len(ctx.Anims)
+	if n == 0 {
+		v.ActiveAnimIdx = -1
+		v.showBanner("No animation clips in scene")
+		return
+	}
+	v.ActiveAnimIdx += dir
+	if v.ActiveAnimIdx < -1 {
+		v.ActiveAnimIdx = n - 1
+	}
+	if v.ActiveAnimIdx >= n {
+		v.ActiveAnimIdx = -1
+	}
+	v.AnimTime = 0
+	if v.ActiveAnimIdx < 0 {
+		v.showBanner("Animation: Bind Pose")
+	} else {
+		v.showBanner("Animation: " + ctx.Anims[v.ActiveAnimIdx].Name)
+	}
+}
+
+// updateSkinning advances the active clip and applies linear blend skinning
+// to every rigged object. It runs every frame so the viewport and the
+// exported asset always agree.
+func (v *ViewerTool) updateSkinning(ctx *engine.Context, dt float32) {
+	if len(ctx.Rigs) == 0 {
+		return
+	}
+	var clip *mesh.AnimationClip
+	if v.ActiveAnimIdx >= 0 && v.ActiveAnimIdx < len(ctx.Anims) {
+		clip = &ctx.Anims[v.ActiveAnimIdx]
+		dur := clip.Duration
+		if dur <= 0 && len(clip.Keyframes) > 0 {
+			dur = clip.Keyframes[len(clip.Keyframes)-1].Time
+		}
+		if v.Playing {
+			v.AnimTime += dt * v.PlaybackSpeed
+		}
+		if dur > 0 {
+			loop := v.LoopAnim || clip.Loop
+			if v.AnimTime > dur {
+				if loop {
+					v.AnimTime = float32(math.Mod(float64(v.AnimTime), float64(dur)))
+				} else {
+					v.AnimTime = dur
+					v.Playing = false
+				}
+			}
+			if v.AnimTime < 0 {
+				v.AnimTime = 0
+			}
+		}
+	}
+
+	for ri := range ctx.Rigs {
+		rig := &ctx.Rigs[ri]
+		var pose *mesh.SkeletonPose
+		if clip != nil && clip.RigName == rig.Name {
+			pose = mesh.EvaluatePose(rig, clip, v.AnimTime)
+		} else {
+			pose = mesh.NewRestPose(rig)
+		}
+		for oi := range ctx.Objects {
+			o := &ctx.Objects[oi]
+			if o.RigName == rig.Name {
+				o.ApplySkinning(rig, pose)
+			}
+		}
 	}
 }
 
@@ -186,7 +284,33 @@ func (v *ViewerTool) reloadScript(ctx *engine.Context, applyCamera, clearOnError
 	}
 
 	ctx.Objects = res.Objects
+	ctx.Rigs = res.Rigs
+	ctx.Anims = res.Anims
 	ctx.NextID = len(res.Objects)
+
+	// Keep animation playback state coherent across hot reloads.
+	if len(res.Anims) == 0 {
+		v.ActiveAnimIdx = -1
+		v.AnimTime = 0
+		v.Playing = false
+	} else {
+		if v.ActiveAnimIdx < -1 || v.ActiveAnimIdx >= len(res.Anims) {
+			v.ActiveAnimIdx = 0
+			v.AnimTime = 0
+		}
+		if v.ActiveAnimIdx == -1 {
+			v.ActiveAnimIdx = 0
+			v.AnimTime = 0
+			v.Playing = true
+		}
+	}
+	if len(res.Rigs) == 0 {
+		v.SelectedRig = -1
+	} else if v.SelectedRig < 0 || v.SelectedRig >= len(res.Rigs) {
+		v.SelectedRig = 0
+	}
+	v.SelectedBone = -1
+
 	ctx.SelID = -1
 	if prevSelName != "" {
 		for _, o := range ctx.Objects {
@@ -232,7 +356,33 @@ func (v *ViewerTool) OnSave(ctx *engine.Context) error {
 		v.showBanner("Export failed: " + err.Error())
 		return err
 	}
-	v.showBanner("Exported mesh.obj and macaron.json")
+	v.showBanner("Exported mesh and macaron.json")
+	return nil
+}
+
+// OnExportGLB writes a game-ready binary glTF of the current scene next to
+// the project manifest.
+func (v *ViewerTool) OnExportGLB(ctx *engine.Context) error {
+	root := ""
+	base := "scene"
+	if ctx.Project != nil {
+		root = ctx.Project.Root
+		if ctx.Project.Manifest.Mesh != "" {
+			base = strings.TrimSuffix(ctx.Project.Manifest.Mesh, filepath.Ext(ctx.Project.Manifest.Mesh))
+			if base == "" {
+				base = "scene"
+			}
+		}
+	}
+	path := filepath.Join(root, base+".glb")
+	if root == "" {
+		path = base + ".glb"
+	}
+	if err := io.ExportGLB(path, ctx.Objects, ctx.Rigs, ctx.Anims, root); err != nil {
+		v.showBanner("GLB export failed: " + err.Error())
+		return err
+	}
+	v.showBanner("Exported " + filepath.Base(path))
 	return nil
 }
 

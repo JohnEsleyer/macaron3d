@@ -8,10 +8,13 @@ import (
 
 // Vertex — single point with cached normal & UV
 type Vertex struct {
-	Position rl.Vector3
-	Normal   rl.Vector3
-	UV       rl.Vector2
-	Selected bool
+	Position    rl.Vector3
+	Normal      rl.Vector3
+	UV          rl.Vector2
+	Selected    bool
+	BoneIndices [4]uint16
+	BoneWeights [4]float32
+	HasWeights  bool
 }
 
 type Face struct {

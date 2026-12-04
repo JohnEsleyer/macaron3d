@@ -3,6 +3,7 @@ package lang
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 
 	"macaron/pkg/mesh"
@@ -26,6 +27,9 @@ type SceneResult struct {
 	HasBgColor bool
 	BgColor    [4]float32
 
+	Rigs  []mesh.Skeleton
+	Anims []mesh.AnimationClip
+
 	Warnings []string
 }
 
@@ -40,18 +44,20 @@ const (
 	valMesh
 	valMat
 	valFn
+	valRig
 )
 
 type Value struct {
-	Kind valKind
-	Num  float64
-	Str  string
-	Bool bool
-	List []Value
-	Mesh mesh.Data
-	Mat  mesh.Material
-	Fn   *FnStmt
-	Env  *env
+	Kind    valKind
+	Num     float64
+	Str     string
+	Bool    bool
+	List    []Value
+	Mesh    mesh.Data
+	Mat     mesh.Material
+	Fn      *FnStmt
+	Env     *env
+	RigName string
 }
 
 type boundArg struct {
@@ -85,6 +91,8 @@ func (v Value) Stringify() string {
 		return "<material>"
 	case valFn:
 		return "<function>"
+	case valRig:
+		return "<rig " + v.RigName + ">"
 	default:
 		return "<nil>"
 	}
@@ -162,6 +170,22 @@ type returnSignal struct {
 	val Value
 }
 
+type skinOpRequest struct {
+	kind          string // "skin", "attach", "weight", "smooth_weights", "prune_weights", "normalize_weights"
+	rigName       string
+	mode          string
+	falloff       float32
+	maxInfluences int
+	boneName      string
+	center        rl.Vector3
+	radius        float32
+	strength      float32
+	iterations    int
+	factor        float32
+	threshold     float32
+	line, col     int
+}
+
 type Evaluator struct {
 	res       *SceneResult
 	nextID    int
@@ -169,6 +193,20 @@ type Evaluator struct {
 	curObjIdx int
 	parentID  int
 	callDepth int
+
+	rigByName  map[string]int
+	curRigIdx  int
+	curBoneIdx int
+	curAnimIdx int
+	curKeyIdx  int
+	curPose    *mesh.BoneKeyframe
+	curIK      *mesh.IKTarget
+
+	boneHeadSet bool
+	boneTailSet bool
+	boneLenHint float32
+
+	pendingSkin []skinOpRequest
 }
 
 // Compile lexes, parses, and evaluates a .mac script into a SceneResult.
@@ -198,8 +236,13 @@ func Eval(prog *Program) (*SceneResult, error) {
 			ShowGrid:  true,
 			Materials: make(map[string]mesh.Material),
 		},
-		global:    g,
-		curObjIdx: -1,
+		global:     g,
+		curObjIdx:  -1,
+		rigByName:  make(map[string]int),
+		curRigIdx:  -1,
+		curBoneIdx: -1,
+		curAnimIdx: -1,
+		curKeyIdx:  -1,
 	}
 	for _, st := range prog.Stmts {
 		if _, err := ev.execStmt(st, g); err != nil {
@@ -334,6 +377,202 @@ func (ev *Evaluator) execStmt(st Stmt, scope *env) (*returnSignal, error) {
 		ev.res.Materials[s.Name] = mat
 		scope.vars[s.Name] = Value{Kind: valMat, Mat: mat}
 
+	case RigStmt:
+		nv, err := ev.evalExpr(s.Name, scope)
+		if err != nil {
+			return nil, err
+		}
+		name := nv.Stringify()
+		ev.res.Rigs = append(ev.res.Rigs, mesh.Skeleton{Name: name})
+		rigIdx := len(ev.res.Rigs) - 1
+		ev.rigByName[name] = rigIdx
+		scope.vars[name] = Value{Kind: valRig, RigName: name}
+
+		prevRig := ev.curRigIdx
+		ev.curRigIdx = rigIdx
+		sig, err := ev.execBlock(s.Body, newEnv(scope))
+		ev.curRigIdx = prevRig
+		if err != nil {
+			return nil, err
+		}
+		ev.res.Rigs[rigIdx].ComputeBindPose()
+		if sig != nil {
+			return sig, nil
+		}
+
+	case BoneStmt:
+		if ev.curRigIdx < 0 {
+			return nil, fmt.Errorf("%d:%d: bone is only valid inside rig", s.Line, s.Col)
+		}
+		nv, err := ev.evalExpr(s.Name, scope)
+		if err != nil {
+			return nil, err
+		}
+		skel := &ev.res.Rigs[ev.curRigIdx]
+		boneIdx := skel.AddBone(mesh.Bone{
+			Name:   nv.Stringify(),
+			Parent: -1,
+			Deform: true,
+			Weight: 1.0,
+		})
+
+		prevBone := ev.curBoneIdx
+		prevHeadSet, prevTailSet, prevLenHint := ev.boneHeadSet, ev.boneTailSet, ev.boneLenHint
+		ev.curBoneIdx = boneIdx
+		ev.boneHeadSet = false
+		ev.boneTailSet = false
+		ev.boneLenHint = 0
+		sig, err := ev.execBlock(s.Body, newEnv(scope))
+		headSet, tailSet, lenHint := ev.boneHeadSet, ev.boneTailSet, ev.boneLenHint
+		ev.curBoneIdx = prevBone
+		ev.boneHeadSet, ev.boneTailSet, ev.boneLenHint = prevHeadSet, prevTailSet, prevLenHint
+		if err != nil {
+			return nil, err
+		}
+
+		bp := &skel.Bones[boneIdx]
+		if !headSet && bp.Parent >= 0 && bp.Parent < len(skel.Bones) {
+			bp.Head = skel.Bones[bp.Parent].Tail
+		}
+		if !tailSet {
+			length := lenHint
+			if length <= 0 {
+				length = 0.3
+			}
+			bp.Tail = rl.Vector3Add(bp.Head, rl.Vector3{Y: length})
+		}
+		if sig != nil {
+			return sig, nil
+		}
+
+	case AnimStmt:
+		nv, err := ev.evalExpr(s.Name, scope)
+		if err != nil {
+			return nil, err
+		}
+		ev.res.Anims = append(ev.res.Anims, mesh.AnimationClip{
+			Name: nv.Stringify(),
+			FPS:  30,
+			Loop: true,
+		})
+		animIdx := len(ev.res.Anims) - 1
+		prevAnim := ev.curAnimIdx
+		ev.curAnimIdx = animIdx
+		sig, err := ev.execBlock(s.Body, newEnv(scope))
+		ev.curAnimIdx = prevAnim
+		if err != nil {
+			return nil, err
+		}
+
+		c := &ev.res.Anims[animIdx]
+		sort.SliceStable(c.Keyframes, func(i, j int) bool {
+			return c.Keyframes[i].Time < c.Keyframes[j].Time
+		})
+		if c.Duration <= 0 && len(c.Keyframes) > 0 {
+			c.Duration = c.Keyframes[len(c.Keyframes)-1].Time
+		}
+		// Bake any IK targets in each keyframe into FK bone rotations,
+		// merging into existing bone entries so glTF timestamps stay unique.
+		if ri, ok := ev.rigByName[c.RigName]; ok {
+			skel := &ev.res.Rigs[ri]
+			for ki := range c.Keyframes {
+				kf := &c.Keyframes[ki]
+				if len(kf.IKs) == 0 {
+					continue
+				}
+				pose := mesh.EvaluatePose(skel, c, kf.Time)
+				for _, ik := range kf.IKs {
+					solved := mesh.SolveIK(skel, pose, ik)
+					for _, sb := range solved {
+						merged := false
+						for bi := range kf.Bones {
+							if kf.Bones[bi].BoneName == sb.BoneName {
+								kf.Bones[bi].HasRot = true
+								kf.Bones[bi].RotOffset = sb.RotOffset
+								merged = true
+								break
+							}
+						}
+						if !merged {
+							kf.Bones = append(kf.Bones, sb)
+						}
+					}
+				}
+			}
+		}
+		if sig != nil {
+			return sig, nil
+		}
+
+	case KeyStmt:
+		if ev.curAnimIdx < 0 {
+			return nil, fmt.Errorf("%d:%d: key is only valid inside anim", s.Line, s.Col)
+		}
+		tv, err := ev.evalExpr(s.Time, scope)
+		if err != nil {
+			return nil, err
+		}
+		if tv.Kind != valNum {
+			return nil, fmt.Errorf("%d:%d: key time must be a number", s.Line, s.Col)
+		}
+		c := &ev.res.Anims[ev.curAnimIdx]
+		c.Keyframes = append(c.Keyframes, mesh.AnimKeyframe{Time: float32(tv.Num), Ease: "linear"})
+		keyIdx := len(c.Keyframes) - 1
+		prevKey := ev.curKeyIdx
+		ev.curKeyIdx = keyIdx
+		sig, err := ev.execBlock(s.Body, newEnv(scope))
+		ev.curKeyIdx = prevKey
+		if err != nil {
+			return nil, err
+		}
+		if sig != nil {
+			return sig, nil
+		}
+
+	case PoseStmt:
+		if ev.curAnimIdx < 0 || ev.curKeyIdx < 0 {
+			return nil, fmt.Errorf("%d:%d: pose is only valid inside a key", s.Line, s.Col)
+		}
+		nv, err := ev.evalExpr(s.Bone, scope)
+		if err != nil {
+			return nil, err
+		}
+		bk := &mesh.BoneKeyframe{BoneName: nv.Stringify()}
+		prevPose := ev.curPose
+		ev.curPose = bk
+		sig, err := ev.execBlock(s.Body, newEnv(scope))
+		ev.curPose = prevPose
+		if err != nil {
+			return nil, err
+		}
+		kf := &ev.res.Anims[ev.curAnimIdx].Keyframes[ev.curKeyIdx]
+		kf.Bones = append(kf.Bones, *bk)
+		if sig != nil {
+			return sig, nil
+		}
+
+	case IKStmt:
+		if ev.curAnimIdx < 0 || ev.curKeyIdx < 0 {
+			return nil, fmt.Errorf("%d:%d: ik is only valid inside a key", s.Line, s.Col)
+		}
+		nv, err := ev.evalExpr(s.Bone, scope)
+		if err != nil {
+			return nil, err
+		}
+		ik := &mesh.IKTarget{BoneName: nv.Stringify(), ChainLen: 2}
+		prevIK := ev.curIK
+		ev.curIK = ik
+		sig, err := ev.execBlock(s.Body, newEnv(scope))
+		ev.curIK = prevIK
+		if err != nil {
+			return nil, err
+		}
+		kf := &ev.res.Anims[ev.curAnimIdx].Keyframes[ev.curKeyIdx]
+		kf.IKs = append(kf.IKs, *ik)
+		if sig != nil {
+			return sig, nil
+		}
+
 	case ObjStmt:
 		nv, err := ev.evalExpr(s.Name, scope)
 		if err != nil {
@@ -373,12 +612,27 @@ func (ev *Evaluator) execStmt(st Stmt, scope *env) (*returnSignal, error) {
 
 		prevObjIdx := ev.curObjIdx
 		prevParent := ev.parentID
+		prevPending := ev.pendingSkin
 		ev.curObjIdx = objIdx
 		ev.parentID = obj.ID
+		ev.pendingSkin = nil
 		objScope := newEnv(scope)
 		sig, err := ev.execBlock(s.Body, objScope)
+
+		// Finalize this object: bake its local transform into rig space and
+		// apply deferred skinning/attachment operations.
+		if err == nil {
+			if err = ev.finalizeObject(&ev.res.Objects[objIdx], s.Line, s.Col); err != nil {
+				ev.curObjIdx = prevObjIdx
+				ev.parentID = prevParent
+				ev.pendingSkin = prevPending
+				return nil, err
+			}
+		}
+
 		ev.curObjIdx = prevObjIdx
 		ev.parentID = prevParent
+		ev.pendingSkin = prevPending
 		if err != nil {
 			return nil, err
 		}
@@ -387,15 +641,37 @@ func (ev *Evaluator) execStmt(st Stmt, scope *env) (*returnSignal, error) {
 		}
 
 	case PropStmt:
-		if ev.curObjIdx < 0 || ev.curObjIdx >= len(ev.res.Objects) {
-			return nil, fmt.Errorf("%d:%d: property %q is only valid inside obj or group", s.Prop.Line, s.Prop.Col, s.Prop.Name)
-		}
 		v, err := ev.evalExpr(s.Prop.Val, scope)
 		if err != nil {
 			return nil, err
 		}
-		if err := ev.applyObjProp(&ev.res.Objects[ev.curObjIdx], s.Prop.Name, v, s.Prop.Line, s.Prop.Col); err != nil {
-			return nil, err
+		switch {
+		case ev.curPose != nil:
+			if err := ev.applyPoseProp(ev.curPose, s.Prop.Name, v, s.Prop.Line, s.Prop.Col); err != nil {
+				return nil, err
+			}
+		case ev.curIK != nil:
+			if err := ev.applyIKProp(ev.curIK, s.Prop.Name, v, s.Prop.Line, s.Prop.Col); err != nil {
+				return nil, err
+			}
+		case ev.curBoneIdx >= 0:
+			if err := ev.applyBoneProp(ev.curBoneIdx, s.Prop.Name, v, s.Prop.Line, s.Prop.Col); err != nil {
+				return nil, err
+			}
+		case ev.curKeyIdx >= 0 && ev.curAnimIdx >= 0:
+			if err := ev.applyKeyProp(&ev.res.Anims[ev.curAnimIdx].Keyframes[ev.curKeyIdx], s.Prop.Name, v, s.Prop.Line, s.Prop.Col); err != nil {
+				return nil, err
+			}
+		case ev.curAnimIdx >= 0:
+			if err := ev.applyAnimProp(&ev.res.Anims[ev.curAnimIdx], s.Prop.Name, v, s.Prop.Line, s.Prop.Col); err != nil {
+				return nil, err
+			}
+		case ev.curObjIdx >= 0 && ev.curObjIdx < len(ev.res.Objects):
+			if err := ev.applyObjProp(&ev.res.Objects[ev.curObjIdx], s.Prop.Name, v, s.Prop.Line, s.Prop.Col); err != nil {
+				return nil, err
+			}
+		default:
+			return nil, fmt.Errorf("%d:%d: property %q is only valid inside obj, rig, anim, key, pose or ik", s.Prop.Line, s.Prop.Col, s.Prop.Name)
 		}
 
 	case LetStmt:
@@ -502,6 +778,259 @@ func (ev *Evaluator) execStmt(st Stmt, scope *env) (*returnSignal, error) {
 	return nil, nil
 }
 
+func (ev *Evaluator) applyPoseProp(bk *mesh.BoneKeyframe, name string, v Value, line, col int) error {
+	switch name {
+	case "rot", "rotation":
+		vec, ok := v.asVec3()
+		if !ok {
+			return fmt.Errorf("%d:%d: pose.%s must be [rx, ry, rz] in degrees", line, col, name)
+		}
+		bk.HasRot = true
+		bk.RotOffset = mesh.QuatFromEulerXYZDeg(vec.X, vec.Y, vec.Z)
+	case "pos", "position":
+		vec, ok := v.asVec3()
+		if !ok {
+			return fmt.Errorf("%d:%d: pose.%s must be [x, y, z]", line, col, name)
+		}
+		bk.HasPos = true
+		bk.PosOffset = vec
+	case "scale":
+		if v.Kind == valNum {
+			s := float32(v.Num)
+			bk.HasScale = true
+			bk.Scale = rl.Vector3{X: s, Y: s, Z: s}
+			return nil
+		}
+		vec, ok := v.asVec3()
+		if !ok {
+			return fmt.Errorf("%d:%d: pose.scale must be a number or [sx, sy, sz]", line, col)
+		}
+		bk.HasScale = true
+		bk.Scale = vec
+	default:
+		return fmt.Errorf("%d:%d: unknown pose property %q", line, col, name)
+	}
+	return nil
+}
+
+func (ev *Evaluator) applyIKProp(ik *mesh.IKTarget, name string, v Value, line, col int) error {
+	switch name {
+	case "target":
+		vec, ok := v.asVec3()
+		if !ok {
+			return fmt.Errorf("%d:%d: ik.target must be [x, y, z]", line, col)
+		}
+		ik.Target = vec
+	case "pole":
+		vec, ok := v.asVec3()
+		if !ok {
+			return fmt.Errorf("%d:%d: ik.pole must be [x, y, z]", line, col)
+		}
+		ik.Pole = vec
+		ik.HasPole = true
+	case "chain", "chain_len", "chainlen":
+		if v.Kind != valNum {
+			return fmt.Errorf("%d:%d: ik.chain must be a number", line, col)
+		}
+		ik.ChainLen = int(v.Num)
+	case "use_head":
+		if v.Kind != valBool {
+			return fmt.Errorf("%d:%d: ik.use_head must be true or false", line, col)
+		}
+		ik.UseHead = v.Bool
+	default:
+		return fmt.Errorf("%d:%d: unknown ik property %q", line, col, name)
+	}
+	return nil
+}
+
+func (ev *Evaluator) applyBoneProp(boneIdx int, name string, v Value, line, col int) error {
+	if ev.curRigIdx < 0 || ev.curRigIdx >= len(ev.res.Rigs) {
+		return fmt.Errorf("%d:%d: bone property %q outside rig", line, col, name)
+	}
+	skel := &ev.res.Rigs[ev.curRigIdx]
+	if boneIdx < 0 || boneIdx >= len(skel.Bones) {
+		return fmt.Errorf("%d:%d: invalid bone index", line, col)
+	}
+	b := &skel.Bones[boneIdx]
+	switch name {
+	case "parent":
+		if v.Kind != valStr {
+			return fmt.Errorf("%d:%d: bone.parent must be a bone name string", line, col)
+		}
+		pi := skel.FindBone(v.Str)
+		if pi < 0 {
+			return fmt.Errorf("%d:%d: bone.parent unknown bone %q", line, col, v.Str)
+		}
+		b.Parent = pi
+	case "head":
+		vec, ok := v.asVec3()
+		if !ok {
+			return fmt.Errorf("%d:%d: bone.head must be [x, y, z]", line, col)
+		}
+		b.Head = vec
+		ev.boneHeadSet = true
+	case "tail":
+		vec, ok := v.asVec3()
+		if !ok {
+			return fmt.Errorf("%d:%d: bone.tail must be [x, y, z]", line, col)
+		}
+		b.Tail = vec
+		ev.boneTailSet = true
+	case "roll":
+		if v.Kind != valNum {
+			return fmt.Errorf("%d:%d: bone.roll must be a number", line, col)
+		}
+		b.Roll = float32(v.Num)
+	case "radius", "r":
+		if v.Kind != valNum {
+			return fmt.Errorf("%d:%d: bone.radius must be a number", line, col)
+		}
+		b.Radius = float32(v.Num)
+	case "weight":
+		if v.Kind != valNum {
+			return fmt.Errorf("%d:%d: bone.weight must be a number", line, col)
+		}
+		b.Weight = float32(v.Num)
+	case "deform":
+		if v.Kind != valBool {
+			return fmt.Errorf("%d:%d: bone.deform must be true or false", line, col)
+		}
+		b.Deform = v.Bool
+	case "length":
+		if v.Kind != valNum {
+			return fmt.Errorf("%d:%d: bone.length must be a number", line, col)
+		}
+		ev.boneLenHint = float32(v.Num)
+	default:
+		return fmt.Errorf("%d:%d: unknown bone property %q", line, col, name)
+	}
+	return nil
+}
+
+func (ev *Evaluator) applyKeyProp(kf *mesh.AnimKeyframe, name string, v Value, line, col int) error {
+	switch name {
+	case "ease", "interpolation", "interp":
+		if v.Kind != valStr {
+			return fmt.Errorf("%d:%d: key.ease must be a string", line, col)
+		}
+		kf.Ease = v.Str
+	default:
+		return fmt.Errorf("%d:%d: unknown key property %q", line, col, name)
+	}
+	return nil
+}
+
+func (ev *Evaluator) applyAnimProp(clip *mesh.AnimationClip, name string, v Value, line, col int) error {
+	switch name {
+	case "rig":
+		if v.Kind == valRig {
+			clip.RigName = v.RigName
+			return nil
+		}
+		if v.Kind == valStr {
+			clip.RigName = v.Str
+			return nil
+		}
+		return fmt.Errorf("%d:%d: anim.rig must be a rig name", line, col)
+	case "fps":
+		if v.Kind != valNum {
+			return fmt.Errorf("%d:%d: anim.fps must be a number", line, col)
+		}
+		clip.FPS = float32(v.Num)
+	case "duration":
+		if v.Kind != valNum {
+			return fmt.Errorf("%d:%d: anim.duration must be a number", line, col)
+		}
+		clip.Duration = float32(v.Num)
+	case "loop":
+		if v.Kind != valBool {
+			return fmt.Errorf("%d:%d: anim.loop must be true or false", line, col)
+		}
+		clip.Loop = v.Bool
+	default:
+		return fmt.Errorf("%d:%d: unknown anim property %q", line, col, name)
+	}
+	return nil
+}
+
+func (ev *Evaluator) finalizeObject(built *mesh.Object, line, col int) error {
+	reqs := ev.pendingSkin
+	ev.pendingSkin = nil
+
+	if built.RigName == "" && len(reqs) == 0 {
+		return nil
+	}
+
+	// Bake object local transform into vertices so rig-space coordinates
+	// and glTF 2.0 skinned-mesh rules match identically.
+	identityPos := built.Position == (rl.Vector3{})
+	identityRot := built.Rotation == (rl.Vector3{})
+	identityScale := built.Scale == (rl.Vector3{X: 1, Y: 1, Z: 1})
+	if !identityPos || !identityRot || !identityScale {
+		mat := built.GetLocalMatrix()
+		rotMat := rl.MatrixRotateXYZ(rl.Vector3{
+			X: built.Rotation.X * rl.Deg2rad,
+			Y: built.Rotation.Y * rl.Deg2rad,
+			Z: built.Rotation.Z * rl.Deg2rad,
+		})
+		for vi := range built.Mesh.Vertices {
+			built.Mesh.Vertices[vi].Position = rl.Vector3Transform(built.Mesh.Vertices[vi].Position, mat)
+			n := rl.Vector3Transform(built.Mesh.Vertices[vi].Normal, rotMat)
+			if rl.Vector3Length(n) > 1e-5 {
+				built.Mesh.Vertices[vi].Normal = rl.Vector3Normalize(n)
+			}
+		}
+		built.Mesh.RecalculateNormals()
+		built.Position = rl.Vector3{}
+		built.Rotation = rl.Vector3{}
+		built.Scale = rl.Vector3{X: 1, Y: 1, Z: 1}
+		built.IsDirty = true
+	}
+
+	if len(reqs) == 0 {
+		reqs = append(reqs, skinOpRequest{
+			kind: "skin", rigName: built.RigName, mode: "smooth", falloff: 2.5,
+			maxInfluences: 4, line: line, col: col,
+		})
+	}
+
+	for _, req := range reqs {
+		rName := req.rigName
+		if rName == "" {
+			rName = built.RigName
+		}
+		ri, ok := ev.rigByName[rName]
+		if !ok {
+			return fmt.Errorf("%d:%d: unknown rig %q", req.line, req.col, rName)
+		}
+		if built.RigName == "" {
+			built.RigName = rName
+		}
+		skel := &ev.res.Rigs[ri]
+		switch req.kind {
+		case "skin":
+			built.Mesh.AutoSkin(skel, req.mode, req.falloff, req.maxInfluences)
+		case "attach":
+			if !built.Mesh.AttachToBone(skel, req.boneName) {
+				return fmt.Errorf("%d:%d: attach: unknown bone %q in rig %q", req.line, req.col, req.boneName, rName)
+			}
+			built.AttachedBone = req.boneName
+		case "weight":
+			if !built.Mesh.PaintBoneWeight(skel, req.boneName, req.center, req.radius, req.strength) {
+				return fmt.Errorf("%d:%d: weight: unknown bone %q in rig %q", req.line, req.col, req.boneName, rName)
+			}
+		case "smooth_weights":
+			built.Mesh.SmoothSkinWeights(req.iterations, req.factor)
+		case "prune_weights":
+			built.Mesh.PruneSkinWeights(req.threshold)
+		case "normalize_weights":
+			built.Mesh.NormalizeSkinWeights()
+		}
+	}
+	return nil
+}
+
 func (ev *Evaluator) applyObjProp(obj *mesh.Object, name string, v Value, line, col int) error {
 	switch name {
 	case "at", "pos", "position":
@@ -540,6 +1069,16 @@ func (ev *Evaluator) applyObjProp(obj *mesh.Object, name string, v Value, line, 
 			return fmt.Errorf("%d:%d: unknown material %q", line, col, v.Str)
 		}
 		return fmt.Errorf("%d:%d: material must be a material reference", line, col)
+	case "rig":
+		if v.Kind == valRig {
+			obj.RigName = v.RigName
+			return nil
+		}
+		if v.Kind == valStr {
+			obj.RigName = v.Str
+			return nil
+		}
+		return fmt.Errorf("%d:%d: rig must be a rig name", line, col)
 	case "color":
 		c, ok := v.asColor()
 		if !ok {
@@ -1010,6 +1549,20 @@ func (ev *Evaluator) callBuiltin(name string, args []boundArg, line, col int) (V
 		return v, nil
 	}
 
+	if ev.curRigIdx >= 0 && name == "mirror_bones" {
+		fromS := "_L"
+		if fv, ok := resolveArg(args, 0, "from"); ok && fv.Kind == valStr {
+			fromS = fv.Str
+		}
+		toS := "_R"
+		if tv, ok := resolveArg(args, 1, "to"); ok && tv.Kind == valStr {
+			toS = tv.Str
+		}
+		axis, _ := num(2, 0, "axis")
+		ev.res.Rigs[ev.curRigIdx].MirrorBones(fromS, toS, int(axis))
+		return Value{}, nil
+	}
+
 	switch name {
 	case "sin":
 		x, err := num(0, 0, "x")
@@ -1381,6 +1934,87 @@ func (ev *Evaluator) execMeshOp(name string, args []boundArg, line, col int) (Va
 			m.Vertices[i].Position.Z *= float32(sz)
 		}
 		m.RecalculateNormals()
+		return Value{}, nil
+
+	case "skin":
+		mode := "smooth"
+		if mv, ok := resolveArg(args, 0, "mode"); ok && mv.Kind == valStr {
+			mode = mv.Str
+		}
+		rName := ""
+		if rv, ok := resolveArg(args, 1, "rig"); ok {
+			if rv.Kind == valRig {
+				rName = rv.RigName
+			} else if rv.Kind == valStr {
+				rName = rv.Str
+			}
+		}
+		falloff, _ := num(2, 2.5, "falloff")
+		maxInf, _ := num(3, 4, "max_influences", "influences")
+		ev.pendingSkin = append(ev.pendingSkin, skinOpRequest{
+			kind: "skin", rigName: rName, mode: mode,
+			falloff: float32(falloff), maxInfluences: int(maxInf), line: line, col: col,
+		})
+		return Value{}, nil
+
+	case "attach":
+		bv, ok := resolveArg(args, 0, "bone")
+		if !ok || bv.Kind != valStr {
+			return opErr("attach requires bone: \"BoneName\"")
+		}
+		rName := ""
+		if rv, ok := resolveArg(args, 1, "rig"); ok {
+			if rv.Kind == valRig {
+				rName = rv.RigName
+			} else if rv.Kind == valStr {
+				rName = rv.Str
+			}
+		}
+		ev.pendingSkin = append(ev.pendingSkin, skinOpRequest{
+			kind: "attach", rigName: rName, boneName: bv.Str, line: line, col: col,
+		})
+		return Value{}, nil
+
+	case "weight":
+		bv, ok := resolveArg(args, 0, "bone")
+		if !ok || bv.Kind != valStr {
+			return opErr("weight requires bone: \"BoneName\"")
+		}
+		cv, ok2 := resolveArg(args, 1, "center", "at")
+		if !ok2 {
+			return opErr("weight requires center: [x, y, z]")
+		}
+		cPos, ok3 := cv.asVec3()
+		if !ok3 {
+			return opErr("weight center must be [x, y, z]")
+		}
+		rad, _ := num(2, 0.5, "radius", "r")
+		str, _ := num(3, 1.0, "strength", "amount")
+		ev.pendingSkin = append(ev.pendingSkin, skinOpRequest{
+			kind: "weight", boneName: bv.Str, center: cPos,
+			radius: float32(rad), strength: float32(str), line: line, col: col,
+		})
+		return Value{}, nil
+
+	case "smooth_weights":
+		iters, _ := num(0, 2, "iterations", "iters", "n")
+		fac, _ := num(1, 0.5, "factor", "strength")
+		ev.pendingSkin = append(ev.pendingSkin, skinOpRequest{
+			kind: "smooth_weights", iterations: int(iters), factor: float32(fac), line: line, col: col,
+		})
+		return Value{}, nil
+
+	case "prune_weights":
+		thresh, _ := num(0, 0.01, "threshold", "min")
+		ev.pendingSkin = append(ev.pendingSkin, skinOpRequest{
+			kind: "prune_weights", threshold: float32(thresh), line: line, col: col,
+		})
+		return Value{}, nil
+
+	case "normalize_weights":
+		ev.pendingSkin = append(ev.pendingSkin, skinOpRequest{
+			kind: "normalize_weights", line: line, col: col,
+		})
 		return Value{}, nil
 	}
 	return Value{}, fmt.Errorf("%d:%d: unknown mesh operation or function %q", line, col, name)

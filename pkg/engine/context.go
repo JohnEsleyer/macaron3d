@@ -40,6 +40,8 @@ type Context struct {
 	Project    *project.Project
 	Camera     *camera.Viewport
 	Objects    []mesh.Object
+	Rigs       []mesh.Skeleton
+	Anims      []mesh.AnimationClip
 	NextID     int
 	SelID      int
 	RenderMode RenderMode
@@ -382,8 +384,19 @@ func (c *Context) SaveProject() error {
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			return fmt.Errorf("failed to create mesh directory: %w", err)
 		}
-		if err := io.ExportOBJ(c.Project.MeshPath, c.Objects); err != nil {
-			return fmt.Errorf("failed to export mesh: %w", err)
+		switch strings.ToLower(filepath.Ext(c.Project.MeshPath)) {
+		case ".glb":
+			if err := io.ExportGLB(c.Project.MeshPath, c.Objects, c.Rigs, c.Anims, c.Project.Root); err != nil {
+				return fmt.Errorf("failed to export GLB: %w", err)
+			}
+		case ".gltf":
+			if err := io.ExportGLTF(c.Project.MeshPath, c.Objects, c.Rigs, c.Anims, c.Project.Root); err != nil {
+				return fmt.Errorf("failed to export glTF: %w", err)
+			}
+		default:
+			if err := io.ExportOBJ(c.Project.MeshPath, c.Objects); err != nil {
+				return fmt.Errorf("failed to export mesh: %w", err)
+			}
 		}
 	}
 	return nil
