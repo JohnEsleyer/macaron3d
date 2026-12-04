@@ -132,7 +132,7 @@ skinning weights, and animation clips.
 
 ### Example projects
 
-Six complete projects live under `examples/`, covering characters, mechs,
+Seven complete projects live under `examples/`, covering characters, mechs,
 props, procedural rigs, and dioramas:
 
 ```bash
@@ -148,6 +148,7 @@ macaron build examples/01_stylized_character
 | `04_procedural_tentacle` | Loop-generated 8-bone chain, smooth skin, wave clip |
 | `05_watchtower_diorama` | Scene composition with an animated beacon rig |
 | `06_sword_and_shield` | Static game props showing glTF material export |
+| `07_bot_buddies` | Two rigged boxy robots with head-tilt, head-scratch, and walk clips |
 
 ---
 
@@ -567,7 +568,7 @@ macaron/
 │   └── undo/                # history stack
 ├── editors/
 │   └── vscode-macaron/      # language extension, snippets, theme
-├── examples/                # six ready-to-run game-asset projects
+├── examples/                # seven ready-to-run game-asset projects
 ├── install.sh
 └── go.mod
 ```

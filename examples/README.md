@@ -19,6 +19,7 @@ import into Godot, Unity, Unreal Engine, Blender, or any other glTF 2.0 tool.
 | `04_procedural_tentacle` | Loop-generated 8-bone chain, tapered extrusions, smoothed skin weights, wave animation |
 | `05_watchtower_diorama` | Grouped architectural composition plus a rigged floating beacon |
 | `06_sword_and_shield` | Static game props using `poly()`, grouped hierarchies, PBR materials, and UV packing |
+| `07_bot_buddies` | Two stylized robots with boxy hard-surface anatomy, mirrored dynamic rigs, joint balls, pincer hands, head-tilt / head-scratch / walk clips |
 
 Rigged assets export skeletons, inverse bind matrices, normalized `JOINTS_0` /
 `WEIGHTS_0` data, and one glTF animation per Macaron clip.

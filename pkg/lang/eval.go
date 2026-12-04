@@ -386,7 +386,13 @@ func (ev *Evaluator) execStmt(st Stmt, scope *env) (*returnSignal, error) {
 		ev.res.Rigs = append(ev.res.Rigs, mesh.Skeleton{Name: name})
 		rigIdx := len(ev.res.Rigs) - 1
 		ev.rigByName[name] = rigIdx
-		scope.vars[name] = Value{Kind: valRig, RigName: name}
+		rigVal := Value{Kind: valRig, RigName: name}
+		scope.vars[name] = rigVal
+		// Rigs declared inside loops/functions still need to be addressable by
+		// name from later top-level objects and animation clips.
+		if ev.global != nil {
+			ev.global.vars[name] = rigVal
+		}
 
 		prevRig := ev.curRigIdx
 		ev.curRigIdx = rigIdx

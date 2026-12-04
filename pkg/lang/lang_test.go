@@ -211,3 +211,47 @@ anim "Wave" {
 		t.Errorf("attached object should have skin weights")
 	}
 }
+
+func TestDynamicRigDeclaredInLoop(t *testing.T) {
+	src := `
+for spec in [["LoopRig", 1.0]] {
+    let rname = spec[0]
+    let x0 = spec[1]
+    rig rname {
+        bone "Root" {
+            head: [x0, 0, 0]
+            tail: [x0, 1, 0]
+        }
+    }
+}
+
+obj "Body" = box(0.3, 1, 0.3) {
+    at: [1.0, 0.5, 0]
+    rig: LoopRig
+    attach(bone: "Root")
+}
+
+anim "Idle" {
+    rig: LoopRig
+    fps: 30
+    duration: 1.0
+    loop: true
+    key 0.0 {
+        pose "Root" { rot: [0, 0, 10] }
+    }
+}
+`
+	res, err := Compile(src)
+	if err != nil {
+		t.Fatalf("Compile failed: %v", err)
+	}
+	if len(res.Rigs) != 1 || res.Rigs[0].Name != "LoopRig" {
+		t.Fatalf("dynamic rig not registered: %+v", res.Rigs)
+	}
+	if len(res.Objects) != 1 || res.Objects[0].RigName != "LoopRig" {
+		t.Fatalf("object did not bind to dynamic rig: %+v", res.Objects)
+	}
+	if len(res.Anims) != 1 || res.Anims[0].RigName != "LoopRig" {
+		t.Fatalf("animation did not bind to dynamic rig: %+v", res.Anims)
+	}
+}

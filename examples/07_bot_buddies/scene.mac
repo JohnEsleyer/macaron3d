@@ -1,0 +1,455 @@
+// Bot Buddies — stylized boxy robots matching reference silhouettes:
+//   - Sharp box head + glossy oval eyes
+//   - Double-cone hourglass neck with colored collar ring
+//   - Overhanging chest box + narrower waist/pelvis block
+//   - Layered shoulder socket ball + dark joint balls + cylindrical limbs + pincer hands
+scene "Bot Buddies" {
+    grid: true
+    bg: #1c1d20
+}
+
+camera {
+    pos: [0.0, 2.0, 4.4]
+    target: [0.0, 1.35, 0.0]
+    fov: 40
+}
+
+mat green_body {
+    color: #16b848
+    roughness: 0.45
+    metallic: 0.05
+}
+
+mat green_joint {
+    color: #2b303a
+    roughness: 0.35
+    metallic: 0.25
+}
+
+mat olive_body {
+    color: #9fb53b
+    roughness: 0.48
+    metallic: 0.05
+}
+
+mat black_joint {
+    color: #14161a
+    roughness: 0.30
+    metallic: 0.20
+}
+
+mat eye_gloss {
+    color: #0b0c0e
+    roughness: 0.10
+    metallic: 0.15
+}
+
+// Build symmetric rigs for both characters (offset at x0 = -0.85 and +0.85)
+for rig_spec in [["GreenBotRig", -0.85], ["OliveBotRig", 0.85]] {
+    let rname = rig_spec[0]
+    let x0 = rig_spec[1]
+
+    rig rname {
+        bone "Pelvis" {
+            head: [x0, 0.86, 0]
+            tail: [x0, 1.10, 0]
+        }
+        bone "Chest" {
+            parent: "Pelvis"
+            head: [x0, 1.10, 0]
+            tail: [x0, 1.54, 0]
+        }
+        bone "Neck" {
+            parent: "Chest"
+            head: [x0, 1.54, 0]
+            tail: [x0, 1.74, 0]
+        }
+        bone "Head" {
+            parent: "Neck"
+            head: [x0, 1.74, 0]
+            tail: [x0, 2.18, 0]
+        }
+
+        for side in [1, -1] {
+            let tag = "_L"
+            if side < 0 { tag = "_R" }
+
+            bone "Shoulder" + tag {
+                parent: "Chest"
+                head: [x0 + side * 0.25, 1.44, 0]
+                tail: [x0 + side * 0.36, 1.41, 0]
+            }
+            bone "UpperArm" + tag {
+                parent: "Shoulder" + tag
+                head: [x0 + side * 0.36, 1.41, 0]
+                tail: [x0 + side * 0.46, 1.09, 0]
+            }
+            bone "ForeArm" + tag {
+                parent: "UpperArm" + tag
+                head: [x0 + side * 0.46, 1.09, 0]
+                tail: [x0 + side * 0.48, 0.76, 0.04]
+            }
+            bone "Hand" + tag {
+                parent: "ForeArm" + tag
+                head: [x0 + side * 0.48, 0.76, 0.04]
+                tail: [x0 + side * 0.48, 0.62, 0.06]
+            }
+
+            bone "Thigh" + tag {
+                parent: "Pelvis"
+                head: [x0 + side * 0.11, 0.86, 0]
+                tail: [x0 + side * 0.11, 0.48, 0]
+            }
+            bone "Shin" + tag {
+                parent: "Thigh" + tag
+                head: [x0 + side * 0.11, 0.48, 0]
+                tail: [x0 + side * 0.11, 0.10, 0]
+            }
+            bone "Foot" + tag {
+                parent: "Shin" + tag
+                head: [x0 + side * 0.11, 0.10, 0]
+                tail: [x0 + side * 0.11, 0.02, 0.16]
+            }
+        }
+    }
+}
+
+// Build both characters with matching anatomy and materials
+for bot in [
+    ["Green_", "GreenBotRig", -0.85, green_body, green_joint],
+    ["Olive_", "OliveBotRig",  0.85, olive_body, black_joint]
+] {
+    let prefix = bot[0]
+    let rname = bot[1]
+    let x0 = bot[2]
+    let body_m = bot[3]
+    let joint_m = bot[4]
+
+    // Narrower waist / pelvis column tucked under the chest overhang
+    obj prefix + "Waist" = box(0.32, 0.30, 0.24) {
+        at: [x0, 0.99, -0.02]
+        material: body_m
+        rig: rname
+        attach(bone: "Pelvis")
+    }
+
+    // Sharp-edged overhanging chest
+    obj prefix + "Chest" = box(0.50, 0.44, 0.34) {
+        at: [x0, 1.32, 0]
+        material: body_m
+        rig: rname
+        attach(bone: "Chest")
+    }
+
+    // Hourglass neck: flared lower collar + colored ring + inverted upper collar
+    obj prefix + "NeckLower" = cone(0.145, 0.15, segments: 20) {
+        at: [x0, 1.59, 0]
+        material: joint_m
+        smooth(angle: 60)
+        rig: rname
+        attach(bone: "Neck")
+    }
+    obj prefix + "NeckRing" = cylinder(0.088, 0.036, segments: 20) {
+        at: [x0, 1.645, 0]
+        material: body_m
+        smooth(angle: 60)
+        rig: rname
+        attach(bone: "Neck")
+    }
+    obj prefix + "NeckUpper" = cone(0.145, 0.15, segments: 20) {
+        at: [x0, 1.70, 0]
+        rot: [180, 0, 0]
+        material: joint_m
+        smooth(angle: 60)
+        rig: rname
+        attach(bone: "Neck")
+    }
+
+    // Tall-ish sharp-edged rectangular head
+    obj prefix + "Head" = box(0.40, 0.44, 0.36) {
+        at: [x0, 1.96, 0]
+        material: body_m
+        rig: rname
+        attach(bone: "Head")
+    }
+
+    // Glossy black vertical-oval eyes on the front face
+    for ex in [-0.085, 0.085] {
+        obj prefix + "Eye_" + ex = sphere(0.048, rings: 12, segments: 16) {
+            at: [x0 + ex, 1.99, 0.18]
+            scale: [0.85, 1.40, 0.55]
+            material: eye_gloss
+            smooth(angle: 60)
+            rig: rname
+            attach(bone: "Head")
+        }
+    }
+
+    // Arms & Legs (Left and Right)
+    for side in [1, -1] {
+        let tag = "_L"
+        if side < 0 { tag = "_R" }
+
+        // Large colored shoulder dome + smaller dark joint cap
+        obj prefix + "ShoulderBall" + tag = sphere(0.125, rings: 12, segments: 16) {
+            at: [x0 + side * 0.27, 1.44, 0]
+            material: body_m
+            smooth(angle: 60)
+            rig: rname
+            attach(bone: "Shoulder" + tag)
+        }
+        obj prefix + "ShoulderCap" + tag = sphere(0.088, rings: 10, segments: 14) {
+            at: [x0 + side * 0.36, 1.41, 0]
+            material: joint_m
+            smooth(angle: 60)
+            rig: rname
+            attach(bone: "UpperArm" + tag)
+        }
+
+        // Upper arm tube
+        obj prefix + "UpperArm" + tag = cylinder(0.068, 0.34, segments: 16) {
+            at: [x0 + side * 0.41, 1.25, 0]
+            rot: [0, 0, side * 17]
+            material: body_m
+            smooth(angle: 60)
+            rig: rname
+            attach(bone: "UpperArm" + tag)
+        }
+
+        // Elbow ball
+        obj prefix + "Elbow" + tag = sphere(0.084, rings: 10, segments: 14) {
+            at: [x0 + side * 0.46, 1.09, 0]
+            material: joint_m
+            smooth(angle: 60)
+            rig: rname
+            attach(bone: "ForeArm" + tag)
+        }
+
+        // Forearm tube
+        obj prefix + "ForeArm" + tag = cylinder(0.066, 0.33, segments: 16) {
+            at: [x0 + side * 0.47, 0.925, 0.02]
+            rot: [-7, 0, side * 3.5]
+            material: body_m
+            smooth(angle: 60)
+            rig: rname
+            attach(bone: "ForeArm" + tag)
+        }
+
+        // Rounded wrist cuff + twin pincer claw fingers
+        obj prefix + "Wrist" + tag = sphere(0.082, rings: 10, segments: 14) {
+            at: [x0 + side * 0.48, 0.75, 0.04]
+            material: joint_m
+            smooth(angle: 60)
+            rig: rname
+            attach(bone: "Hand" + tag)
+        }
+        for cz in [-0.045, 0.045] {
+            obj prefix + "Claw_" + cz + tag = box(0.065, 0.11, 0.045) {
+                at: [x0 + side * 0.48, 0.65, 0.045 + cz]
+                material: joint_m
+                rig: rname
+                attach(bone: "Hand" + tag)
+            }
+        }
+
+        // Legs
+        obj prefix + "HipJoint" + tag = sphere(0.085, rings: 10, segments: 14) {
+            at: [x0 + side * 0.11, 0.86, 0]
+            material: joint_m
+            smooth(angle: 60)
+            rig: rname
+            attach(bone: "Thigh" + tag)
+        }
+        obj prefix + "Thigh" + tag = cylinder(0.072, 0.38, segments: 16) {
+            at: [x0 + side * 0.11, 0.67, 0]
+            material: body_m
+            smooth(angle: 60)
+            rig: rname
+            attach(bone: "Thigh" + tag)
+        }
+        obj prefix + "Knee" + tag = sphere(0.080, rings: 10, segments: 14) {
+            at: [x0 + side * 0.11, 0.48, 0]
+            material: joint_m
+            smooth(angle: 60)
+            rig: rname
+            attach(bone: "Shin" + tag)
+        }
+        obj prefix + "Shin" + tag = cylinder(0.068, 0.38, segments: 16) {
+            at: [x0 + side * 0.11, 0.29, 0]
+            material: body_m
+            smooth(angle: 60)
+            rig: rname
+            attach(bone: "Shin" + tag)
+        }
+        obj prefix + "Ankle" + tag = sphere(0.070, rings: 10, segments: 14) {
+            at: [x0 + side * 0.11, 0.10, 0]
+            material: joint_m
+            smooth(angle: 60)
+            rig: rname
+            attach(bone: "Foot" + tag)
+        }
+        obj prefix + "Foot" + tag = box(0.16, 0.09, 0.26) {
+            at: [x0 + side * 0.11, 0.045, 0.06]
+            material: joint_m
+            rig: rname
+            attach(bone: "Foot" + tag)
+        }
+    }
+}
+
+// Animation 1: Green Bot curious head-tilt (matches first reference image)
+anim "Green_CuriousTilt" {
+    rig: GreenBotRig
+    fps: 30
+    duration: 2.4
+    loop: true
+
+    key 0.0 {
+        ease: "smooth"
+        pose "Chest" { rot: [0, 8, -2] }
+        pose "Head" { rot: [6, 12, -12] }
+        pose "UpperArm_R" { rot: [-8, 0, -10] }
+        pose "ForeArm_R" { rot: [-18, 0, 0] }
+        pose "UpperArm_L" { rot: [-18, 0, 14] }
+        pose "ForeArm_L" { rot: [-35, 0, -10] }
+    }
+    key 1.2 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, -0.02, 0] }
+        pose "Chest" { rot: [2, 12, -4] }
+        pose "Head" { rot: [10, 16, -16] }
+        pose "UpperArm_R" { rot: [-10, 0, -14] }
+        pose "ForeArm_R" { rot: [-24, 0, 0] }
+        pose "UpperArm_L" { rot: [-26, 0, 18] }
+        pose "ForeArm_L" { rot: [-45, 0, -14] }
+    }
+    key 2.4 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0, 0] }
+        pose "Chest" { rot: [0, 8, -2] }
+        pose "Head" { rot: [6, 12, -12] }
+        pose "UpperArm_R" { rot: [-8, 0, -10] }
+        pose "ForeArm_R" { rot: [-18, 0, 0] }
+        pose "UpperArm_L" { rot: [-18, 0, 14] }
+        pose "ForeArm_L" { rot: [-35, 0, -10] }
+    }
+}
+
+// Animation 2: Olive Bot head-scratch & forward reach (matches second reference image)
+anim "Olive_HeadScratch" {
+    rig: OliveBotRig
+    fps: 30
+    duration: 2.4
+    loop: true
+
+    key 0.0 {
+        ease: "smooth"
+        pose "Chest" { rot: [0, -6, 0] }
+        pose "Head" { rot: [2, -6, 3] }
+        ik "ForeArm_R" { target: [0.62, 1.96, 0.04], pole: [-0.25, 1.50, 0.35], chain: 2 }
+        pose "UpperArm_L" { rot: [-42, 0, 14] }
+        pose "ForeArm_L" { rot: [-42, 0, -12] }
+    }
+    key 1.2 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, -0.02, 0] }
+        pose "Chest" { rot: [2, -4, -2] }
+        pose "Head" { rot: [5, -10, 6] }
+        ik "ForeArm_R" { target: [0.62, 2.00, 0.06], pole: [-0.25, 1.54, 0.35], chain: 2 }
+        pose "UpperArm_L" { rot: [-48, 0, 18] }
+        pose "ForeArm_L" { rot: [-34, 0, -8] }
+    }
+    key 2.4 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0, 0] }
+        pose "Chest" { rot: [0, -6, 0] }
+        pose "Head" { rot: [2, -6, 3] }
+        ik "ForeArm_R" { target: [0.62, 1.96, 0.04], pole: [-0.25, 1.50, 0.35], chain: 2 }
+        pose "UpperArm_L" { rot: [-42, 0, 14] }
+        pose "ForeArm_L" { rot: [-42, 0, -12] }
+    }
+}
+
+// Animation 3: Green Bot walk cycle (IK feet + counter-swinging arms)
+anim "Green_Walk" {
+    rig: GreenBotRig
+    fps: 30
+    duration: 1.0
+    loop: true
+
+    key 0.0 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0.02, 0], rot: [0, -8, 0] }
+        pose "Chest" { rot: [4, 8, 0] }
+        pose "UpperArm_L" { rot: [-26, 0, 0] }
+        pose "ForeArm_L" { rot: [-20, 0, 0] }
+        pose "UpperArm_R" { rot: [24, 0, 0] }
+        pose "ForeArm_R" { rot: [-14, 0, 0] }
+        ik "Shin_L" { target: [-0.74, 0.14, 0.24], pole: [-0.74, 0.55, 1.0], chain: 2 }
+        ik "Shin_R" { target: [-0.96, 0.10, -0.22], pole: [-0.96, 0.55, 1.0], chain: 2 }
+    }
+    key 0.5 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0.02, 0], rot: [0, 8, 0] }
+        pose "Chest" { rot: [4, -8, 0] }
+        pose "UpperArm_L" { rot: [24, 0, 0] }
+        pose "ForeArm_L" { rot: [-14, 0, 0] }
+        pose "UpperArm_R" { rot: [-26, 0, 0] }
+        pose "ForeArm_R" { rot: [-20, 0, 0] }
+        ik "Shin_L" { target: [-0.74, 0.10, -0.22], pole: [-0.74, 0.55, 1.0], chain: 2 }
+        ik "Shin_R" { target: [-0.96, 0.14, 0.24], pole: [-0.96, 0.55, 1.0], chain: 2 }
+    }
+    key 1.0 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0.02, 0], rot: [0, -8, 0] }
+        pose "Chest" { rot: [4, 8, 0] }
+        pose "UpperArm_L" { rot: [-26, 0, 0] }
+        pose "ForeArm_L" { rot: [-20, 0, 0] }
+        pose "UpperArm_R" { rot: [24, 0, 0] }
+        pose "ForeArm_R" { rot: [-14, 0, 0] }
+        ik "Shin_L" { target: [-0.74, 0.14, 0.24], pole: [-0.74, 0.55, 1.0], chain: 2 }
+        ik "Shin_R" { target: [-0.96, 0.10, -0.22], pole: [-0.96, 0.55, 1.0], chain: 2 }
+    }
+}
+
+// Animation 4: Olive Bot walk cycle
+anim "Olive_Walk" {
+    rig: OliveBotRig
+    fps: 30
+    duration: 1.0
+    loop: true
+
+    key 0.0 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0.02, 0], rot: [0, -8, 0] }
+        pose "Chest" { rot: [4, 8, 0] }
+        pose "UpperArm_L" { rot: [-26, 0, 0] }
+        pose "ForeArm_L" { rot: [-20, 0, 0] }
+        pose "UpperArm_R" { rot: [24, 0, 0] }
+        pose "ForeArm_R" { rot: [-14, 0, 0] }
+        ik "Shin_L" { target: [0.96, 0.14, 0.24], pole: [0.96, 0.55, 1.0], chain: 2 }
+        ik "Shin_R" { target: [0.74, 0.10, -0.22], pole: [0.74, 0.55, 1.0], chain: 2 }
+    }
+    key 0.5 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0.02, 0], rot: [0, 8, 0] }
+        pose "Chest" { rot: [4, -8, 0] }
+        pose "UpperArm_L" { rot: [24, 0, 0] }
+        pose "ForeArm_L" { rot: [-14, 0, 0] }
+        pose "UpperArm_R" { rot: [-26, 0, 0] }
+        pose "ForeArm_R" { rot: [-20, 0, 0] }
+        ik "Shin_L" { target: [0.96, 0.10, -0.22], pole: [0.96, 0.55, 1.0], chain: 2 }
+        ik "Shin_R" { target: [0.74, 0.14, 0.24], pole: [0.74, 0.55, 1.0], chain: 2 }
+    }
+    key 1.0 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0.02, 0], rot: [0, -8, 0] }
+        pose "Chest" { rot: [4, 8, 0] }
+        pose "UpperArm_L" { rot: [-26, 0, 0] }
+        pose "ForeArm_L" { rot: [-20, 0, 0] }
+        pose "UpperArm_R" { rot: [24, 0, 0] }
+        pose "ForeArm_R" { rot: [-14, 0, 0] }
+        ik "Shin_L" { target: [0.96, 0.14, 0.24], pole: [0.96, 0.55, 1.0], chain: 2 }
+        ik "Shin_R" { target: [0.74, 0.10, -0.22], pole: [0.74, 0.55, 1.0], chain: 2 }
+    }
+}

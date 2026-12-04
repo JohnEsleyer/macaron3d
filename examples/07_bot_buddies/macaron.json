@@ -1,0 +1,7 @@
+{
+  "name": "07_bot_buddies",
+  "version": "0.2.0",
+  "created": "2026-01-01T00:00:00Z",
+  "mesh": "bot_buddies.glb",
+  "script": "scene.mac"
+}
