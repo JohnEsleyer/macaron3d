@@ -10,7 +10,7 @@ script is the model.
 
 ```
 scene.mac  ──►  macaron-view  ──►  live 3D preview
-           └─►  macaron build ──►  mesh.obj / scene.glb / scene.gltf
+           └─►  macaron build ──►  mesh.obj / scene.glb / scene.gltf / assets.ube
 ```
 
 The language is designed to be small enough for humans to read in one sitting
@@ -22,7 +22,7 @@ and regular enough for AI assistants to generate reliably.
 
 | Binary | Purpose |
 |--------|---------|
-| `macaron` | Project manager and headless compiler: `init`, `check`, `build`, `view`, `status`, `doctor`, `dev` |
+| `macaron` | Project manager and headless compiler: `init`, `check`, `build`, `watch`, `view`, `status`, `doctor`, `dev` |
 | `macaron-view` | Read-only live-preview viewer with hot reload, camera controls, outliner, inspector, and topology probe |
 
 Shared Go packages under `pkg/` provide the language, mesh kernel, rigging and
@@ -124,11 +124,18 @@ macaron build .                     # writes the mesh path from macaron.json
 macaron build scene.mac -o out.obj  # explicit input and output
 macaron build . --glb               # game-ready binary glTF with rigs + clips
 macaron build . --gltf              # embedded JSON glTF
+macaron build . --ube               # self-contained Ube asset module (Groot)
+macaron watch . --glb -o hero.glb   # rebuild on every scene save
 ```
 
-The output format follows the file extension (`.obj`, `.glb`, `.gltf`) or the
-`--obj` / `--glb` / `--gltf` flag. Rigged scenes export skeletons, bind poses,
-skinning weights, and animation clips.
+The output format follows the file extension (`.obj`, `.glb`, `.gltf`, `.ube`) or
+the `--obj` / `--glb` / `--gltf` / `--ube` flag. Rigged scenes export skeletons,
+bind poses, skinning weights, and animation clips. `--ube` emits a Ube source
+module that uploads triangulated meshes directly through `platform3d`, which is
+useful when you want geometry compiled into the Wasm component instead of
+loaded from disk at runtime. `macaron watch` polls the scene file and re-exports
+whenever it changes; combine it with Groot's `.glb` hot reload for a live 3D
+iteration loop.
 
 ### Example projects
 
@@ -500,7 +507,8 @@ involved.
 ```text
 macaron init <name>              Create a project (macaron.json + scene.mac)
 macaron check [file|dir|dev]     Validate a scene and print mesh statistics
-macaron build [file|dir|dev]     Compile a scene to OBJ, GLB, or glTF
+macaron build [file|dir|dev]     Compile a scene to OBJ, GLB, glTF, or Ube
+macaron watch [file|dir|dev]     Re-export automatically on scene changes
 macaron view  [file|dir|dev]     Launch macaron-view
 macaron status [path|dev]        Show manifest and script information
 macaron doctor [path|dev]        Validate project layout
@@ -513,6 +521,8 @@ macaron dev                      Show status for playground/
 macaron build scene.mac -o out.obj
 macaron build . --glb
 macaron build . --gltf
+macaron build . --ube
+macaron watch . --glb -o assets/hero.glb
 ```
 
 The output format is inferred from the output extension or selected with

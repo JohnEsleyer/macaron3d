@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"macaron/pkg/io"
 	"macaron/pkg/lang"
@@ -20,6 +21,7 @@ Usage:
   macaron init <name>              Create a new project (macaron.json + scene.mac)
   macaron check [file|dir|dev]     Validate a .mac scene and print mesh statistics
   macaron build [file|dir|dev]     Compile a .mac scene to OBJ, GLB, or glTF
+  macaron watch [file|dir|dev]     Rebuild automatically whenever the scene changes
   macaron view  [file|dir|dev]     Launch the live-preview viewer (macaron-view)
   macaron status [path|dev]        Show project manifest and script information
   macaron doctor [path|dev]        Validate project layout
@@ -29,6 +31,11 @@ Build options:
   macaron build scene.mac -o out.obj
   macaron build . --glb          Export a game-ready .glb
   macaron build . --gltf         Export an embedded .gltf
+  macaron build . --ube          Export a self-contained Ube asset module
+  macaron watch . --glb -o ../my_game/assets/hero.glb
+
+Watch options:
+  macaron watch <scene> [--glb|--gltf|--obj|--ube] [-o output]
 
 Examples:
   macaron init watchtower
@@ -84,6 +91,54 @@ func stats(res *lang.SceneResult) (verts, faces int) {
 		faces += len(o.Mesh.Faces)
 	}
 	return verts, faces
+}
+
+// exportCompiledScene writes a compiled scene to outPath, selecting the
+// exporter from the output file extension. Shared by `build` and `watch`.
+func exportCompiledScene(outPath string, res *lang.SceneResult, assetRoot string) error {
+	if err := os.MkdirAll(filepath.Dir(outPath), 0755); err != nil {
+		return fmt.Errorf("create output directory: %w", err)
+	}
+	switch strings.ToLower(filepath.Ext(outPath)) {
+	case ".glb":
+		return io.ExportGLB(outPath, res.Objects, res.Rigs, res.Anims, assetRoot)
+	case ".gltf":
+		return io.ExportGLTF(outPath, res.Objects, res.Rigs, res.Anims, assetRoot)
+	case ".ube":
+		return io.ExportUbe(outPath, "", res.Objects)
+	default:
+		return io.ExportOBJ(outPath, res.Objects)
+	}
+}
+
+// runWatchLoop polls the scene script for changes and re-exports on save.
+// It deliberately mirrors macaron-view's lightweight 150ms os.Stat polling so
+// it stays dependency-free and works on every platform.
+func runWatchLoop(scriptPath string, proj *project.Project, outPath string) {
+	var lastMod time.Time
+	var lastSize int64
+	fmt.Printf("Watching %s -> %s (Ctrl+C to stop)\n", scriptPath, outPath)
+
+	for {
+		st, err := os.Stat(scriptPath)
+		if err == nil && (!st.ModTime().Equal(lastMod) || st.Size() != lastSize) {
+			lastMod = st.ModTime()
+			lastSize = st.Size()
+
+			start := time.Now()
+			res, cerr := compileScript(scriptPath)
+			if cerr != nil {
+				fmt.Fprintf(os.Stderr, "[watch] compile error: %v\n", cerr)
+			} else if eerr := exportCompiledScene(outPath, res, proj.Root); eerr != nil {
+				fmt.Fprintf(os.Stderr, "[watch] export error: %v\n", eerr)
+			} else {
+				verts, faces := stats(res)
+				fmt.Printf("[watch] built %s (%d objs, %d verts, %d faces) in %.1fms\n",
+					outPath, len(res.Objects), verts, faces, float64(time.Since(start).Microseconds())/1000.0)
+			}
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
 }
 
 func launchViewer(args []string) error {
@@ -180,6 +235,8 @@ func main() {
 				formatOverride = ".gltf"
 			case "--obj":
 				formatOverride = ".obj"
+			case "--ube":
+				formatOverride = ".ube"
 			default:
 				if !strings.HasPrefix(os.Args[i], "-") {
 					target = os.Args[i]
@@ -204,25 +261,50 @@ func main() {
 				outPath = strings.TrimSuffix(outPath, ext) + formatOverride
 			}
 		}
-		if err := os.MkdirAll(filepath.Dir(outPath), 0755); err != nil {
-			fmt.Fprintln(os.Stderr, "create output directory:", err)
-			os.Exit(1)
-		}
-		switch strings.ToLower(filepath.Ext(outPath)) {
-		case ".glb":
-			err = io.ExportGLB(outPath, res.Objects, res.Rigs, res.Anims, proj.Root)
-		case ".gltf":
-			err = io.ExportGLTF(outPath, res.Objects, res.Rigs, res.Anims, proj.Root)
-		default:
-			err = io.ExportOBJ(outPath, res.Objects)
-		}
-		if err != nil {
+		if err := exportCompiledScene(outPath, res, proj.Root); err != nil {
 			fmt.Fprintln(os.Stderr, "export failed:", err)
 			os.Exit(1)
 		}
 		verts, faces := stats(res)
 		fmt.Printf("Built %s — scene %q: %d objects, %d verts, %d faces\n",
 			outPath, res.SceneName, len(res.Objects), verts, faces)
+
+	case "watch":
+		target := "."
+		outPath := ""
+		formatOverride := ".glb"
+		for i := 2; i < len(os.Args); i++ {
+			switch os.Args[i] {
+			case "-o", "--output":
+				if i+1 < len(os.Args) {
+					outPath = os.Args[i+1]
+					i++
+				}
+			case "--glb":
+				formatOverride = ".glb"
+			case "--gltf":
+				formatOverride = ".gltf"
+			case "--obj":
+				formatOverride = ".obj"
+			case "--ube":
+				formatOverride = ".ube"
+			default:
+				if !strings.HasPrefix(os.Args[i], "-") {
+					target = os.Args[i]
+				}
+			}
+		}
+		scriptPath, proj := resolveScriptAndProject(target)
+		if outPath == "" {
+			base := strings.TrimSuffix(proj.Manifest.Mesh, filepath.Ext(proj.Manifest.Mesh))
+			if base == "" {
+				base = proj.Manifest.Name
+			}
+			outPath = filepath.Join(proj.Root, base+formatOverride)
+		} else if filepath.Ext(outPath) == "" {
+			outPath += formatOverride
+		}
+		runWatchLoop(scriptPath, proj, outPath)
 
 	case "view":
 		if err := launchViewer(os.Args[2:]); err != nil {
