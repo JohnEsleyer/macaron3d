@@ -243,6 +243,23 @@ func main() {
 				}
 			}
 		}
+		if strings.HasSuffix(strings.ToLower(target), ".groot.json") {
+			world, _, err := io.ImportGrootWorld(target, "")
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			outPath := strings.TrimSuffix(target, ".groot.json") + ".ube"
+			if outOverride != "" {
+				outPath = outOverride
+			}
+			if err := io.ExportGrootWorldUbe(outPath, "", world); err != nil {
+				fmt.Fprintln(os.Stderr, "export failed:", err)
+				os.Exit(1)
+			}
+			fmt.Printf("Built %s — Groot world %q: %d entities\n", outPath, world.Name, len(world.Entities))
+			return
+		}
 		scriptPath, proj := resolveScriptAndProject(target)
 		res, err := compileScript(scriptPath)
 		if err != nil {

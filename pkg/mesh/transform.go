@@ -45,6 +45,11 @@ type Object struct {
 	Modifiers      []ModifierItem
 	IsDirty        bool
 	Material       Material
+
+	// Optional Groot world-editor metadata (unused by .mac / .obj workflows).
+	SourceKind string // "", "mac", "glb", "cube", "plane"
+	SourcePath string // relative path in GROOT_ASSET_DIR (for "glb")
+	Tag        string // optional gameplay tag ("wall", "spawn", "enemy", etc.)
 }
 
 func (o *Object) EvaluateModifiers() {

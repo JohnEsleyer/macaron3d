@@ -610,6 +610,26 @@ and re-run `./install.sh` (or copy the folder again), then reload VS Code.
 
 ---
 
+## Groot World Editor & Live Inspector (Opt-In)
+
+Macaron3D's default `.mac` asset workflow (`macaron-view <dir|file.mac>` and `macaron build`) is unchanged. An optional **World Editor** mode and **Groot** bridge are available:
+
+- **Edit a `.mac` scene's layout non-destructively** (saves transforms/tints to `<scene>.layout.json`):
+  ```bash
+  macaron-view --edit scene.mac
+  ```
+- **Author or edit a `.groot.json` level** (place `.glb` models, cubes, planes, camera, and directional light; `G`/`R`/`S` modal transforms with `X`/`Y`/`Z` axis locks, `Shift` snapping, `Ctrl+Z`/`Y` undo/redo):
+  ```bash
+  macaron-view --edit world.groot.json
+  macaron build world.groot.json --ube
+  ```
+- **Inspect a running Groot game** via its telemetry socket:
+  ```bash
+  macaron-view --live /tmp/groot-telemetry-<pid>.sock
+  ```
+
+---
+
 ## License
 
 MIT.
