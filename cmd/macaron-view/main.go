@@ -34,7 +34,7 @@ func main() {
 				scriptArg = arg
 				dir = filepath.Dir(arg)
 			}
-		case strings.HasSuffix(strings.ToLower(arg), ".mac"):
+		case strings.HasSuffix(strings.ToLower(arg), ".mac") || strings.HasSuffix(strings.ToLower(arg), ".glb"):
 			abs, err := filepath.Abs(arg)
 			if err == nil {
 				scriptArg = abs

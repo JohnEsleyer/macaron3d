@@ -2,12 +2,14 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/AllenDang/cimgui-go/imgui"
 
 	"macaron/pkg/engine"
+	macio "macaron/pkg/io"
 )
 
 func imRGBA(r, g, b, a float32) uint32 {
@@ -28,6 +30,31 @@ func (v *ViewerTool) DrawUI(ctx *engine.Context) {
 			}
 			if imgui.MenuItemBool("Export GLB") {
 				_ = v.OnExportGLB(ctx)
+			}
+			if imgui.MenuItemBool("Export for Mixamo (.zip)") {
+				_ = v.OnExportMixamoZip(ctx)
+			}
+			if ctx.Project != nil && len(ctx.Rigs) > 0 {
+				if imgui.BeginMenu("Preview Mixamo Anim (anims/*.glb)") {
+					entries, _ := os.ReadDir(filepath.Join(ctx.Project.Root, "anims"))
+					for _, ent := range entries {
+						if !ent.IsDir() && strings.HasSuffix(strings.ToLower(ent.Name()), ".glb") {
+							if imgui.MenuItemBool(ent.Name()) {
+								p := filepath.Join(ctx.Project.Root, "anims", ent.Name())
+								if clip, err := macio.ImportMixamoGLB(p, "", &ctx.Rigs[0]); err == nil {
+									ctx.Anims = append(ctx.Anims, clip)
+									v.ActiveAnimIdx = len(ctx.Anims) - 1
+									v.AnimTime = 0
+									v.Playing = true
+									v.showBanner("Loaded Mixamo clip: " + clip.Name)
+								} else {
+									v.showBanner("Import failed: " + err.Error())
+								}
+							}
+						}
+					}
+					imgui.EndMenu()
+				}
 			}
 			imgui.Separator()
 			imgui.MenuItemBoolPtr("Face/Edge/Vertex Index Probe (I)", "", &v.ShowIndexProbe)

@@ -610,6 +610,22 @@ and re-run `./install.sh` (or copy the folder again), then reload VS Code.
 
 ---
 
+## Bot Buddy & Mixamo Round-Trip
+
+`macaron init <name>` now generates a Mixamo-ready **Bot Buddy** character in `scene.mac` (T-pose, facing `+Z`, `bot_buddy.glb` target) with a relaxed `Idle` animation:
+
+```bash
+macaron init hero
+macaron mixamo export hero                              # -> hero/hero_mixamo.zip (upload to mixamo.com)
+macaron mixamo import ~/Downloads/Run.fbx --project hero --name Run
+# Add to hero/scene.mac:  import_anim("anims/Run.glb", rig: BotRig, name: "Run")
+macaron build hero                                      # -> hero/bot_buddy.glb
+```
+
+`macaron-view` also supports **Scene -> Export for Mixamo (.zip)**, **Scene -> Preview Mixamo Anim (anims/*.glb)**, and opening `.glb` files directly (`macaron-view anims/Run.glb`).
+
+---
+
 ## Groot World Editor & Live Inspector (Opt-In)
 
 Macaron3D's default `.mac` asset workflow (`macaron-view <dir|file.mac>` and `macaron build`) is unchanged. An optional **World Editor** mode and **Groot** bridge are available:

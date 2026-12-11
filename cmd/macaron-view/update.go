@@ -241,17 +241,35 @@ func (v *ViewerTool) reloadScript(ctx *engine.Context, applyCamera, clearOnError
 	}
 
 	start := time.Now()
-	res, err := lang.Compile(string(src))
-	elapsed := float64(time.Since(start).Microseconds()) / 1000.0
-	if err != nil {
-		v.CompileError = err.Error()
-		ctx.SetStatus("Compile error — press F5 after fixing scene.mac")
-		if clearOnError {
-			ctx.Objects = nil
-			ctx.SelID = -1
-			ctx.NextID = 0
+	var res *lang.SceneResult
+	var elapsed float64
+	if strings.HasSuffix(strings.ToLower(v.ScriptPath), ".glb") {
+		gs, gerr := io.ImportGLBScene(v.ScriptPath)
+		elapsed = float64(time.Since(start).Microseconds()) / 1000.0
+		if gerr != nil {
+			v.CompileError = gerr.Error()
+			ctx.SetStatus("GLB load error")
+			return
 		}
-		return
+		res = &lang.SceneResult{
+			SceneName: filepath.Base(v.ScriptPath),
+			Objects:   gs.Objects,
+			Rigs:      gs.Rigs,
+			Anims:     gs.Anims,
+		}
+	} else {
+		res, err = lang.CompileWithDir(string(src), filepath.Dir(v.ScriptPath))
+		elapsed = float64(time.Since(start).Microseconds()) / 1000.0
+		if err != nil {
+			v.CompileError = err.Error()
+			ctx.SetStatus("Compile error — press F5 after fixing scene.mac")
+			if clearOnError {
+				ctx.Objects = nil
+				ctx.SelID = -1
+				ctx.NextID = 0
+			}
+			return
+		}
 	}
 
 	v.CompileError = ""
@@ -349,6 +367,24 @@ func (v *ViewerTool) reloadScript(ctx *engine.Context, applyCamera, clearOnError
 	msg := fmt.Sprintf("Reloaded %s — %d objects in %.1f ms", filepath.Base(v.ScriptPath), len(ctx.Objects), elapsed)
 	ctx.SetStatus(msg)
 	v.showBanner(msg)
+}
+
+func (v *ViewerTool) OnExportMixamoZip(ctx *engine.Context) error {
+	root := ""
+	base := "bot_buddy"
+	if ctx.Project != nil {
+		root = ctx.Project.Root
+		if ctx.Project.Manifest.Name != "" {
+			base = ctx.Project.Manifest.Name
+		}
+	}
+	out := filepath.Join(root, base+"_mixamo.zip")
+	if err := io.ExportMixamoZip(out, ctx.Objects); err != nil {
+		v.showBanner("Mixamo export failed: " + err.Error())
+		return err
+	}
+	v.showBanner("Exported " + filepath.Base(out) + " for Mixamo")
+	return nil
 }
 
 func (v *ViewerTool) OnSave(ctx *engine.Context) error {

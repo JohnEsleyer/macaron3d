@@ -3,9 +3,11 @@ package lang
 import (
 	"fmt"
 	"math"
+	"path/filepath"
 	"sort"
 	"strings"
 
+	"macaron/pkg/io"
 	"macaron/pkg/mesh"
 
 	rl "github.com/gen2brain/raylib-go/raylib"
@@ -187,6 +189,7 @@ type skinOpRequest struct {
 }
 
 type Evaluator struct {
+	baseDir   string
 	res       *SceneResult
 	nextID    int
 	global    *env
@@ -211,6 +214,11 @@ type Evaluator struct {
 
 // Compile lexes, parses, and evaluates a .mac script into a SceneResult.
 func Compile(src string) (*SceneResult, error) {
+	return CompileWithDir(src, "")
+}
+
+// CompileWithDir lexes, parses, and evaluates a .mac script with a base directory for relative assets.
+func CompileWithDir(src, baseDir string) (*SceneResult, error) {
 	tokens, err := NewLexer(src).Tokenize()
 	if err != nil {
 		return nil, err
@@ -219,10 +227,14 @@ func Compile(src string) (*SceneResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Eval(prog)
+	return EvalWithDir(prog, baseDir)
 }
 
 func Eval(prog *Program) (*SceneResult, error) {
+	return EvalWithDir(prog, "")
+}
+
+func EvalWithDir(prog *Program, baseDir string) (*SceneResult, error) {
 	g := newEnv(nil)
 	g.vars["PI"] = Value{Kind: valNum, Num: math.Pi}
 	g.vars["TAU"] = Value{Kind: valNum, Num: math.Pi * 2}
@@ -231,6 +243,7 @@ func Eval(prog *Program) (*SceneResult, error) {
 	g.vars["Z"] = Value{Kind: valNum, Num: 2}
 
 	ev := &Evaluator{
+		baseDir: baseDir,
 		res: &SceneResult{
 			SceneName: "Untitled",
 			ShowGrid:  true,
@@ -1569,6 +1582,45 @@ func (ev *Evaluator) callBuiltin(name string, args []boundArg, line, col int) (V
 		return Value{}, nil
 	}
 
+	if name == "import_anim" {
+		pv, ok := resolveArg(args, 0, "path", "file")
+		if !ok || pv.Kind != valStr {
+			return Value{}, fmt.Errorf("%d:%d: import_anim requires a .glb path string", line, col)
+		}
+		rName := ""
+		if rv, ok := resolveArg(args, 1, "rig"); ok {
+			if rv.Kind == valRig {
+				rName = rv.RigName
+			} else if rv.Kind == valStr {
+				rName = rv.Str
+			}
+		}
+		if rName == "" && len(ev.res.Rigs) > 0 {
+			rName = ev.res.Rigs[0].Name
+		}
+		ri, ok := ev.rigByName[rName]
+		if !ok {
+			return Value{}, fmt.Errorf("%d:%d: import_anim: unknown rig %q", line, col, rName)
+		}
+		clipName := ""
+		if nv, ok := resolveArg(args, 2, "name"); ok && nv.Kind == valStr {
+			clipName = nv.Str
+		}
+		fullPath := pv.Str
+		if !filepath.IsAbs(fullPath) && ev.baseDir != "" {
+			fullPath = filepath.Join(ev.baseDir, fullPath)
+		}
+		clip, err := io.ImportMixamoGLB(fullPath, clipName, &ev.res.Rigs[ri])
+		if err != nil {
+			return Value{}, fmt.Errorf("%d:%d: import_anim: %v", line, col, err)
+		}
+		if lv, ok := resolveArg(args, 3, "loop"); ok && lv.Kind == valBool {
+			clip.Loop = lv.Bool
+		}
+		ev.res.Anims = append(ev.res.Anims, clip)
+		return Value{}, nil
+	}
+
 	switch name {
 	case "sin":
 		x, err := num(0, 0, "x")
@@ -2021,6 +2073,45 @@ func (ev *Evaluator) execMeshOp(name string, args []boundArg, line, col int) (Va
 		ev.pendingSkin = append(ev.pendingSkin, skinOpRequest{
 			kind: "normalize_weights", line: line, col: col,
 		})
+		return Value{}, nil
+	}
+
+	if name == "import_anim" {
+		pv, ok := resolveArg(args, 0, "path", "file")
+		if !ok || pv.Kind != valStr {
+			return Value{}, fmt.Errorf("%d:%d: import_anim requires a .glb path string", line, col)
+		}
+		rName := ""
+		if rv, ok := resolveArg(args, 1, "rig"); ok {
+			if rv.Kind == valRig {
+				rName = rv.RigName
+			} else if rv.Kind == valStr {
+				rName = rv.Str
+			}
+		}
+		if rName == "" && len(ev.res.Rigs) > 0 {
+			rName = ev.res.Rigs[0].Name
+		}
+		ri, ok := ev.rigByName[rName]
+		if !ok {
+			return Value{}, fmt.Errorf("%d:%d: import_anim: unknown rig %q", line, col, rName)
+		}
+		clipName := ""
+		if nv, ok := resolveArg(args, 2, "name"); ok && nv.Kind == valStr {
+			clipName = nv.Str
+		}
+		fullPath := pv.Str
+		if !filepath.IsAbs(fullPath) && ev.baseDir != "" {
+			fullPath = filepath.Join(ev.baseDir, fullPath)
+		}
+		clip, err := io.ImportMixamoGLB(fullPath, clipName, &ev.res.Rigs[ri])
+		if err != nil {
+			return Value{}, fmt.Errorf("%d:%d: import_anim: %v", line, col, err)
+		}
+		if lv, ok := resolveArg(args, 3, "loop"); ok && lv.Kind == valBool {
+			clip.Loop = lv.Bool
+		}
+		ev.res.Anims = append(ev.res.Anims, clip)
 		return Value{}, nil
 	}
 	return Value{}, fmt.Errorf("%d:%d: unknown mesh operation or function %q", line, col, name)

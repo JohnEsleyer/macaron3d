@@ -78,7 +78,7 @@ func compileScript(path string) (*lang.SceneResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	res, err := lang.Compile(string(data))
+	res, err := lang.CompileWithDir(string(data), filepath.Dir(path))
 	if err != nil {
 		return nil, fmt.Errorf("%s:%v", path, err)
 	}
@@ -215,6 +215,97 @@ func main() {
 		}
 		fmt.Printf("OK %s — scene %q: %d objects, %d verts, %d faces, %d rigs (%d bones), %d anims\n",
 			scriptPath, res.SceneName, len(res.Objects), verts, faces, len(res.Rigs), totalBones, len(res.Anims))
+
+	case "mixamo":
+		if len(os.Args) < 3 {
+			fmt.Fprintln(os.Stderr, "usage: macaron mixamo <export|import> ...")
+			os.Exit(1)
+		}
+		switch os.Args[2] {
+		case "export":
+			target := "."
+			outZip := ""
+			for i := 3; i < len(os.Args); i++ {
+				if (os.Args[i] == "-o" || os.Args[i] == "--output") && i+1 < len(os.Args) {
+					outZip = os.Args[i+1]
+					i++
+				} else if !strings.HasPrefix(os.Args[i], "-") {
+					target = os.Args[i]
+				}
+			}
+			scriptPath, proj := resolveScriptAndProject(target)
+			res, err := compileScript(scriptPath)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			if outZip == "" {
+				outZip = filepath.Join(proj.Root, proj.Manifest.Name+"_mixamo.zip")
+			}
+			if err := io.ExportMixamoZip(outZip, res.Objects); err != nil {
+				fmt.Fprintln(os.Stderr, "mixamo export failed:", err)
+				os.Exit(1)
+			}
+			fmt.Printf("Exported %s (upload this .zip to mixamo.com)\n", outZip)
+
+		case "import":
+			if len(os.Args) < 4 {
+				fmt.Fprintln(os.Stderr, "usage: macaron mixamo import <anim.fbx|anim.glb> [--project .] [--name Walk]")
+				os.Exit(1)
+			}
+			inFile := os.Args[3]
+			target := "."
+			clipName := ""
+			for i := 4; i < len(os.Args); i++ {
+				switch os.Args[i] {
+				case "--project", "-p":
+					if i+1 < len(os.Args) {
+						target = os.Args[i+1]
+						i++
+					}
+				case "--name", "-n":
+					if i+1 < len(os.Args) {
+						clipName = os.Args[i+1]
+						i++
+					}
+				}
+			}
+			scriptPath, proj := resolveScriptAndProject(target)
+			if clipName == "" {
+				clipName = strings.TrimSuffix(filepath.Base(inFile), filepath.Ext(inFile))
+			}
+			glbOut := filepath.Join(proj.Root, "anims", clipName+".glb")
+			_ = os.MkdirAll(filepath.Dir(glbOut), 0755)
+			if strings.EqualFold(filepath.Ext(inFile), ".fbx") {
+				if err := io.ConvertFBXToGLB(inFile, glbOut); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					os.Exit(1)
+				}
+			} else {
+				data, err := os.ReadFile(inFile)
+				if err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					os.Exit(1)
+				}
+				if err := os.WriteFile(glbOut, data, 0644); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					os.Exit(1)
+				}
+			}
+			res, err := compileScript(scriptPath)
+			if err == nil && len(res.Rigs) > 0 {
+				if clip, rerr := io.ImportMixamoGLB(glbOut, clipName, &res.Rigs[0]); rerr != nil {
+					fmt.Fprintln(os.Stderr, "warning:", rerr)
+				} else {
+					fmt.Printf("Imported %q (%d keyframes) -> %s\n", clip.Name, len(clip.Keyframes), glbOut)
+				}
+			}
+			fmt.Printf("Add to %s:\n  import_anim(\"anims/%s.glb\", rig: BotRig, name: %q)\n",
+				filepath.Base(scriptPath), clipName, clipName)
+		default:
+			fmt.Fprintln(os.Stderr, "unknown mixamo subcommand:", os.Args[2])
+			os.Exit(1)
+		}
 
 	case "build":
 		target := "."
