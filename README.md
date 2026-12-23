@@ -10,7 +10,7 @@ script is the model.
 
 ```
 scene.mac  ──►  macaron-view  ──►  live 3D preview
-           └─►  macaron build ──►  mesh.obj / scene.glb / scene.gltf / assets.ube
+           └─►  macaron build ──►  mesh.obj / scene.glb / scene.gltf
 ```
 
 The language is designed to be small enough for humans to read in one sitting
@@ -124,23 +124,18 @@ macaron build .                     # writes the mesh path from macaron.json
 macaron build scene.mac -o out.obj  # explicit input and output
 macaron build . --glb               # game-ready binary glTF with rigs + clips
 macaron build . --gltf              # embedded JSON glTF
-macaron build . --ube               # self-contained Ube asset module (Groot)
 macaron watch . --glb -o hero.glb   # rebuild on every scene save
 ```
 
-The output format follows the file extension (`.obj`, `.glb`, `.gltf`, `.ube`) or
-the `--obj` / `--glb` / `--gltf` / `--ube` flag. Rigged scenes export skeletons,
-bind poses, skinning weights, and animation clips. `--ube` emits a Ube source
-module that uploads triangulated meshes directly through `platform3d`, which is
-useful when you want geometry compiled into the Wasm component instead of
-loaded from disk at runtime. `macaron watch` polls the scene file and re-exports
-whenever it changes; combine it with Groot's `.glb` hot reload for a live 3D
-iteration loop.
+The output format follows the file extension (`.obj`, `.glb`, `.gltf`) or
+the `--obj` / `--glb` / `--gltf` flag. Rigged scenes export
+skeletons, bind poses, skinning weights, and animation clips. `macaron watch` polls the scene
+file and re-exports whenever it changes for a live 3D iteration loop.
 
 ### Example projects
 
-Seven complete projects live under `examples/`, covering characters, mechs,
-props, procedural rigs, and dioramas:
+Eight complete projects live under `examples/`, covering characters, mechs,
+props, procedural rigs, dioramas, and a fully animated T-pose character:
 
 ```bash
 macaron-view examples/01_stylized_character
@@ -156,6 +151,7 @@ macaron build examples/01_stylized_character
 | `05_watchtower_diorama` | Scene composition with an animated beacon rig |
 | `06_sword_and_shield` | Static game props showing glTF material export |
 | `07_bot_buddies` | Two rigged boxy robots with head-tilt, head-scratch, and walk clips |
+| `08_bot_buddy` | Procedural T-pose robot with Idle / Walk / Run / Jump clips and leg IK |
 
 ---
 
@@ -507,7 +503,7 @@ involved.
 ```text
 macaron init <name>              Create a project (macaron.json + scene.mac)
 macaron check [file|dir|dev]     Validate a scene and print mesh statistics
-macaron build [file|dir|dev]     Compile a scene to OBJ, GLB, glTF, or Ube
+macaron build [file|dir|dev]     Compile a scene to OBJ, GLB, or glTF
 macaron watch [file|dir|dev]     Re-export automatically on scene changes
 macaron view  [file|dir|dev]     Launch macaron-view
 macaron status [path|dev]        Show manifest and script information
@@ -521,7 +517,6 @@ macaron dev                      Show status for playground/
 macaron build scene.mac -o out.obj
 macaron build . --glb
 macaron build . --gltf
-macaron build . --ube
 macaron watch . --glb -o assets/hero.glb
 ```
 
@@ -578,7 +573,7 @@ macaron/
 │   └── undo/                # history stack
 ├── editors/
 │   └── vscode-macaron/      # language extension, snippets, theme
-├── examples/                # seven ready-to-run game-asset projects
+├── examples/                # eight ready-to-run game-asset projects
 ├── install.sh
 └── go.mod
 ```
@@ -607,42 +602,6 @@ animation, and glTF export have dedicated tests in `pkg/mesh` and `pkg/io`.
 
 To modify the VS Code extension, edit files under `editors/vscode-macaron/`
 and re-run `./install.sh` (or copy the folder again), then reload VS Code.
-
----
-
-## Bot Buddy & Mixamo Round-Trip
-
-`macaron init <name>` now generates a Mixamo-ready **Bot Buddy** character in `scene.mac` (T-pose, facing `+Z`, `bot_buddy.glb` target) with a relaxed `Idle` animation:
-
-```bash
-macaron init hero
-macaron mixamo export hero                              # -> hero/hero_mixamo.zip (upload to mixamo.com)
-macaron mixamo import ~/Downloads/Run.fbx --project hero --name Run
-# Add to hero/scene.mac:  import_anim("anims/Run.glb", rig: BotRig, name: "Run")
-macaron build hero                                      # -> hero/bot_buddy.glb
-```
-
-`macaron-view` also supports **Scene -> Export for Mixamo (.zip)**, **Scene -> Preview Mixamo Anim (anims/*.glb)**, and opening `.glb` files directly (`macaron-view anims/Run.glb`).
-
----
-
-## Groot World Editor & Live Inspector (Opt-In)
-
-Macaron3D's default `.mac` asset workflow (`macaron-view <dir|file.mac>` and `macaron build`) is unchanged. An optional **World Editor** mode and **Groot** bridge are available:
-
-- **Edit a `.mac` scene's layout non-destructively** (saves transforms/tints to `<scene>.layout.json`):
-  ```bash
-  macaron-view --edit scene.mac
-  ```
-- **Author or edit a `.groot.json` level** (place `.glb` models, cubes, planes, camera, and directional light; `G`/`R`/`S` modal transforms with `X`/`Y`/`Z` axis locks, `Shift` snapping, `Ctrl+Z`/`Y` undo/redo):
-  ```bash
-  macaron-view --edit world.groot.json
-  macaron build world.groot.json --ube
-  ```
-- **Inspect a running Groot game** via its telemetry socket:
-  ```bash
-  macaron-view --live /tmp/groot-telemetry-<pid>.sock
-  ```
 
 ---
 

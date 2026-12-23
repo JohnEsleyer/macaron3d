@@ -316,11 +316,11 @@ func buildGLTFDoc(objects []mesh.Object, rigs []mesh.Skeleton, anims []mesh.Anim
 		}
 		skel.ComputeBindPose()
 
-		rigRootIdx := len(doc.Nodes)
+		armaNodeIdx := len(doc.Nodes)
 		doc.Nodes = append(doc.Nodes, gltfNode{
 			Name: skel.Name + "_Armature",
 		})
-		doc.Scenes[0].Nodes = append(doc.Scenes[0].Nodes, rigRootIdx)
+		doc.Scenes[0].Nodes = append(doc.Scenes[0].Nodes, armaNodeIdx)
 
 		jointNodes := make([]int, len(skel.Bones))
 		for bi, b := range skel.Bones {
@@ -339,7 +339,7 @@ func buildGLTFDoc(objects []mesh.Object, rigs []mesh.Skeleton, anims []mesh.Anim
 				pNode := jointNodes[b.Parent]
 				doc.Nodes[pNode].Children = append(doc.Nodes[pNode].Children, jointNodes[bi])
 			} else {
-				doc.Nodes[rigRootIdx].Children = append(doc.Nodes[rigRootIdx].Children, jointNodes[bi])
+				doc.Nodes[armaNodeIdx].Children = append(doc.Nodes[armaNodeIdx].Children, jointNodes[bi])
 			}
 		}
 
@@ -359,7 +359,7 @@ func buildGLTFDoc(objects []mesh.Object, rigs []mesh.Skeleton, anims []mesh.Anim
 		doc.Skins = append(doc.Skins, gltfSkin{
 			Name:                skel.Name,
 			InverseBindMatrices: ibmAcc,
-			Skeleton:            &rigRootIdx,
+			Skeleton:            &armaNodeIdx,
 			Joints:              jointNodes,
 		})
 		rigSkinIdx[skel.Name] = skinIdx

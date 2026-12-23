@@ -272,38 +272,6 @@ func ImportGLB(path string) ([]mesh.Object, error) {
 	return objects, nil
 }
 
-// ImportGLBMerged collapses all meshes in a .glb into a single Object for world-level instancing.
-func ImportGLBMerged(path string) (mesh.Object, error) {
-	parts, err := ImportGLB(path)
-	if err != nil {
-		return mesh.Object{}, err
-	}
-	if len(parts) == 0 {
-		return mesh.Object{}, fmt.Errorf("%s: no meshes in GLB", path)
-	}
-	if len(parts) == 1 {
-		o := parts[0]
-		o.Position = rl.Vector3{}
-		o.Rotation = rl.Vector3{}
-		o.Scale = rl.Vector3{X: 1, Y: 1, Z: 1}
-		return o, nil
-	}
-	ptrs := make([]*mesh.Object, len(parts))
-	for i := range parts {
-		ptrs[i] = &parts[i]
-	}
-	merged := mesh.MergeObjects(ptrs)
-	return mesh.Object{
-		Name:       filepath.Base(path),
-		Scale:      rl.Vector3{X: 1, Y: 1, Z: 1},
-		Visible:    true,
-		Selectable: true,
-		Mesh:       merged,
-		Material:   parts[0].Material,
-		IsDirty:    true,
-	}, nil
-}
-
 func quatToEulerXYZDeg(x, y, z, w float32) rl.Vector3 {
 	sinr := 2 * (float64(w)*float64(x) + float64(y)*float64(z))
 	cosr := 1 - 2*(float64(x)*float64(x)+float64(y)*float64(y))

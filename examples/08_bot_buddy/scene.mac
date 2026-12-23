@@ -1,0 +1,677 @@
+// Bot Buddy — full procedural character with Idle, Walk, Run, and Jump animations
+scene "Bot Buddy" {
+    grid: true
+    bg: #1c1d20
+}
+
+camera {
+    pos: [2.4, 1.6, 3.4]
+    target: [0.0, 1.05, 0.0]
+    fov: 42
+}
+
+// Materials
+mat body_mat {
+    color: #16b848
+    roughness: 0.45
+    metallic: 0.05
+}
+
+mat armor_mat {
+    color: #1fb865
+    roughness: 0.35
+    metallic: 0.15
+}
+
+mat joint_mat {
+    color: #2b303a
+    roughness: 0.35
+    metallic: 0.25
+}
+
+mat eye_mat {
+    color: #0b0c0e
+    roughness: 0.10
+    metallic: 0.15
+}
+
+mat visor_glow {
+    color: #3be8ff
+    roughness: 0.15
+    metallic: 0.20
+}
+
+// Skeleton
+rig "BotRig" {
+    bone "Pelvis" {
+        head: [0, 0.84, 0]
+        tail: [0, 1.04, 0]
+    }
+    bone "Spine" {
+        parent: "Pelvis"
+        head: [0, 1.04, 0]
+        tail: [0, 1.24, 0]
+    }
+    bone "Chest" {
+        parent: "Spine"
+        head: [0, 1.24, 0]
+        tail: [0, 1.54, 0]
+    }
+    bone "Neck" {
+        parent: "Chest"
+        head: [0, 1.54, 0]
+        tail: [0, 1.72, 0]
+    }
+    bone "Head" {
+        parent: "Neck"
+        head: [0, 1.72, 0]
+        tail: [0, 2.16, 0]
+    }
+
+    // Left Arm in T-pose (+X), mirrored to _R
+    bone "Shoulder_L" {
+        parent: "Chest"
+        head: [0.24, 1.42, 0]
+        tail: [0.36, 1.42, 0]
+    }
+    bone "UpperArm_L" {
+        parent: "Shoulder_L"
+        head: [0.36, 1.42, 0]
+        tail: [0.68, 1.42, 0]
+    }
+    bone "ForeArm_L" {
+        parent: "UpperArm_L"
+        head: [0.68, 1.42, 0]
+        tail: [1.00, 1.42, 0]
+    }
+    bone "Hand_L" {
+        parent: "ForeArm_L"
+        head: [1.00, 1.42, 0]
+        tail: [1.16, 1.42, 0]
+    }
+
+    // Left Leg, mirrored to _R
+    bone "Thigh_L" {
+        parent: "Pelvis"
+        head: [0.14, 0.84, 0]
+        tail: [0.14, 0.46, 0]
+    }
+    bone "Shin_L" {
+        parent: "Thigh_L"
+        head: [0.14, 0.46, 0]
+        tail: [0.14, 0.08, 0]
+    }
+    bone "Foot_L" {
+        parent: "Shin_L"
+        head: [0.14, 0.08, 0]
+        tail: [0.14, 0.02, 0.16]
+    }
+
+    mirror_bones(from: "_L", to: "_R", axis: X)
+}
+
+// --- Torso & Pelvis ---
+obj "PelvisBlock" = box(0.34, 0.22, 0.26) {
+    at: [0, 0.94, -0.01]
+    material: body_mat
+    rig: BotRig
+    attach(bone: "Pelvis")
+}
+
+obj "SpineCore" = box(0.28, 0.22, 0.22) {
+    at: [0, 1.14, -0.01]
+    material: joint_mat
+    rig: BotRig
+    attach(bone: "Spine")
+}
+
+obj "Chest" = box(0.50, 0.34, 0.34) {
+    at: [0, 1.39, 0]
+    material: body_mat
+    inset(face: 0, factor: 0.22)
+    extrude(face: 0, dist: 0.03)
+    rig: BotRig
+    attach(bone: "Chest")
+}
+
+obj "ChestCore" = box(0.16, 0.10, 0.04) {
+    at: [0, 1.40, 0.19]
+    material: visor_glow
+    rig: BotRig
+    attach(bone: "Chest")
+}
+
+obj "Backpack" = box(0.30, 0.28, 0.14) {
+    at: [0, 1.38, -0.22]
+    material: armor_mat
+    inset(face: 1, factor: 0.22)
+    extrude(face: 1, dist: 0.03)
+    rig: BotRig
+    attach(bone: "Chest")
+}
+
+// --- Hourglass Neck ---
+obj "NeckLower" = cone(0.14, 0.12, segments: 20) {
+    at: [0, 1.59, 0]
+    material: joint_mat
+    smooth(angle: 60)
+    rig: BotRig
+    attach(bone: "Neck")
+}
+
+obj "NeckRing" = cylinder(0.085, 0.036, segments: 20) {
+    at: [0, 1.635, 0]
+    material: visor_glow
+    smooth(angle: 60)
+    rig: BotRig
+    attach(bone: "Neck")
+}
+
+obj "NeckUpper" = cone(0.14, 0.12, segments: 20) {
+    at: [0, 1.68, 0]
+    rot: [180, 0, 0]
+    material: joint_mat
+    smooth(angle: 60)
+    rig: BotRig
+    attach(bone: "Neck")
+}
+
+// --- Head, Eyes & Antenna ---
+obj "Head" = box(0.42, 0.44, 0.38) {
+    at: [0, 1.94, 0]
+    material: body_mat
+    inset(face: 0, factor: 0.14)
+    extrude(face: 0, dist: -0.02)
+    rig: BotRig
+    attach(bone: "Head")
+}
+
+for ex in [-0.085, 0.085] {
+    obj "Eye_" + ex = sphere(0.048, rings: 12, segments: 16) {
+        at: [ex, 1.96, 0.175]
+        scale: [0.85, 1.40, 0.55]
+        material: eye_mat
+        smooth(angle: 60)
+        rig: BotRig
+        attach(bone: "Head")
+    }
+}
+
+obj "AntennaStem" = cylinder(0.018, 0.16, segments: 10) {
+    at: [0, 2.24, 0]
+    material: joint_mat
+    smooth(angle: 60)
+    rig: BotRig
+    attach(bone: "Head")
+}
+
+obj "AntennaBulb" = sphere(0.042, rings: 10, segments: 12) {
+    at: [0, 2.33, 0]
+    material: visor_glow
+    smooth(angle: 60)
+    rig: BotRig
+    attach(bone: "Head")
+}
+
+// --- Symmetrical Limbs ---
+for side in [1, -1] {
+    let tag = "_L"
+    if side < 0 { tag = "_R" }
+
+    // Arms
+    obj "ShoulderBall" + tag = sphere(0.12, rings: 12, segments: 16) {
+        at: [side * 0.26, 1.42, 0]
+        material: body_mat
+        smooth(angle: 60)
+        rig: BotRig
+        attach(bone: "Shoulder" + tag)
+    }
+    obj "ShoulderCap" + tag = sphere(0.086, rings: 10, segments: 14) {
+        at: [side * 0.36, 1.42, 0]
+        material: joint_mat
+        smooth(angle: 60)
+        rig: BotRig
+        attach(bone: "UpperArm" + tag)
+    }
+    obj "UpperArm" + tag = cylinder(0.068, 0.32, segments: 16) {
+        at: [side * 0.52, 1.42, 0]
+        rot: [0, 0, side * -90]
+        material: body_mat
+        smooth(angle: 60)
+        rig: BotRig
+        attach(bone: "UpperArm" + tag)
+    }
+    obj "Elbow" + tag = sphere(0.082, rings: 10, segments: 14) {
+        at: [side * 0.68, 1.42, 0]
+        material: joint_mat
+        smooth(angle: 60)
+        rig: BotRig
+        attach(bone: "ForeArm" + tag)
+    }
+    obj "ForeArm" + tag = cylinder(0.064, 0.32, segments: 16) {
+        at: [side * 0.84, 1.42, 0]
+        rot: [0, 0, side * -90]
+        material: body_mat
+        smooth(angle: 60)
+        rig: BotRig
+        attach(bone: "ForeArm" + tag)
+    }
+    obj "Wrist" + tag = sphere(0.080, rings: 10, segments: 14) {
+        at: [side * 1.00, 1.42, 0]
+        material: joint_mat
+        smooth(angle: 60)
+        rig: BotRig
+        attach(bone: "Hand" + tag)
+    }
+    for cz in [-0.045, 0.045] {
+        obj "Claw_" + cz + tag = box(0.12, 0.065, 0.045) {
+            at: [side * 1.10, 1.42, cz]
+            material: joint_mat
+            rig: BotRig
+            attach(bone: "Hand" + tag)
+        }
+    }
+
+    // Legs
+    obj "HipJoint" + tag = sphere(0.085, rings: 10, segments: 14) {
+        at: [side * 0.14, 0.84, 0]
+        material: joint_mat
+        smooth(angle: 60)
+        rig: BotRig
+        attach(bone: "Thigh" + tag)
+    }
+    obj "Thigh" + tag = cylinder(0.074, 0.38, segments: 16) {
+        at: [side * 0.14, 0.65, 0]
+        material: body_mat
+        smooth(angle: 60)
+        rig: BotRig
+        attach(bone: "Thigh" + tag)
+    }
+    obj "Knee" + tag = sphere(0.080, rings: 10, segments: 14) {
+        at: [side * 0.14, 0.46, 0]
+        material: joint_mat
+        smooth(angle: 60)
+        rig: BotRig
+        attach(bone: "Shin" + tag)
+    }
+    obj "Shin" + tag = cylinder(0.068, 0.38, segments: 16) {
+        at: [side * 0.14, 0.27, 0]
+        material: body_mat
+        smooth(angle: 60)
+        rig: BotRig
+        attach(bone: "Shin" + tag)
+    }
+    obj "Ankle" + tag = sphere(0.070, rings: 10, segments: 14) {
+        at: [side * 0.14, 0.08, 0]
+        material: joint_mat
+        smooth(angle: 60)
+        rig: BotRig
+        attach(bone: "Foot" + tag)
+    }
+    obj "Foot" + tag = box(0.16, 0.08, 0.26) {
+        at: [side * 0.14, 0.04, 0.05]
+        material: joint_mat
+        rig: BotRig
+        attach(bone: "Foot" + tag)
+    }
+}
+
+// ============================================================
+// Animation 1: Idle (breathing + relaxed arms)
+// ============================================================
+anim "Idle" {
+    rig: BotRig
+    fps: 30
+    duration: 2.0
+    loop: true
+
+    key 0.0 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0, 0] }
+        pose "Chest" { rot: [0, 0, 0] }
+        pose "Head" { rot: [2, 6, -3] }
+        pose "UpperArm_L" { rot: [0, 0, -72] }
+        pose "ForeArm_L" { rot: [14, 0, -6] }
+        pose "UpperArm_R" { rot: [0, 0, 72] }
+        pose "ForeArm_R" { rot: [14, 0, 6] }
+    }
+    key 1.0 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, -0.005, 0] }
+        pose "Chest" { rot: [3, 0, 0] }
+        pose "Head" { rot: [-2, -6, 3] }
+        pose "UpperArm_L" { rot: [3, 0, -75] }
+        pose "ForeArm_L" { rot: [18, 0, -8] }
+        pose "UpperArm_R" { rot: [3, 0, 75] }
+        pose "ForeArm_R" { rot: [18, 0, 8] }
+    }
+    key 2.0 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0, 0] }
+        pose "Chest" { rot: [0, 0, 0] }
+        pose "Head" { rot: [2, 6, -3] }
+        pose "UpperArm_L" { rot: [0, 0, -72] }
+        pose "ForeArm_L" { rot: [14, 0, -6] }
+        pose "UpperArm_R" { rot: [0, 0, 72] }
+        pose "ForeArm_R" { rot: [14, 0, 6] }
+    }
+}
+
+// ============================================================
+// Animation 2: Walk (1.0s loop, IK foot placement + arm swing)
+// ============================================================
+anim "Walk" {
+    rig: BotRig
+    fps: 30
+    duration: 1.0
+    loop: true
+
+    // Left heel strike, Right toe-off
+    key 0.0 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, -0.05, 0], rot: [2, -7, 0] }
+        pose "Spine" { rot: [3, 7, 0] }
+        pose "Chest" { rot: [2, 6, 0] }
+        pose "Head" { rot: [-2, -6, 0] }
+        pose "UpperArm_L" { rot: [-22, 0, -72] }
+        pose "ForeArm_L" { rot: [14, 0, -6] }
+        pose "UpperArm_R" { rot: [24, 0, 72] }
+        pose "ForeArm_R" { rot: [26, 0, 6] }
+        pose "Foot_L" { rot: [-16, 0, 0] }
+        pose "Foot_R" { rot: [16, 0, 0] }
+        ik "Shin_L" { target: [0.14, 0.13, 0.24], pole: [0.14, 0.55, 1.0], chain: 2 }
+        ik "Shin_R" { target: [-0.14, 0.16, -0.22], pole: [-0.14, 0.55, 1.0], chain: 2 }
+    }
+    // Left midstance, Right passing
+    key 0.25 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0.01, 0], rot: [0, 0, -2] }
+        pose "Spine" { rot: [2, 0, 2] }
+        pose "Chest" { rot: [1, 0, 0] }
+        pose "Head" { rot: [0, 0, 0] }
+        pose "UpperArm_L" { rot: [0, 0, -72] }
+        pose "ForeArm_L" { rot: [16, 0, -6] }
+        pose "UpperArm_R" { rot: [0, 0, 72] }
+        pose "ForeArm_R" { rot: [16, 0, 6] }
+        pose "Foot_L" { rot: [0, 0, 0] }
+        pose "Foot_R" { rot: [-10, 0, 0] }
+        ik "Shin_L" { target: [0.14, 0.125, 0.0], pole: [0.14, 0.55, 1.0], chain: 2 }
+        ik "Shin_R" { target: [-0.14, 0.22, 0.05], pole: [-0.14, 0.55, 1.0], chain: 2 }
+    }
+    // Right heel strike, Left toe-off
+    key 0.5 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, -0.05, 0], rot: [2, 7, 0] }
+        pose "Spine" { rot: [3, -7, 0] }
+        pose "Chest" { rot: [2, -6, 0] }
+        pose "Head" { rot: [-2, 6, 0] }
+        pose "UpperArm_L" { rot: [24, 0, -72] }
+        pose "ForeArm_L" { rot: [26, 0, -6] }
+        pose "UpperArm_R" { rot: [-22, 0, 72] }
+        pose "ForeArm_R" { rot: [14, 0, 6] }
+        pose "Foot_L" { rot: [16, 0, 0] }
+        pose "Foot_R" { rot: [-16, 0, 0] }
+        ik "Shin_L" { target: [0.14, 0.16, -0.22], pole: [0.14, 0.55, 1.0], chain: 2 }
+        ik "Shin_R" { target: [-0.14, 0.13, 0.24], pole: [-0.14, 0.55, 1.0], chain: 2 }
+    }
+    // Right midstance, Left passing
+    key 0.75 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0.01, 0], rot: [0, 0, 2] }
+        pose "Spine" { rot: [2, 0, -2] }
+        pose "Chest" { rot: [1, 0, 0] }
+        pose "Head" { rot: [0, 0, 0] }
+        pose "UpperArm_L" { rot: [0, 0, -72] }
+        pose "ForeArm_L" { rot: [16, 0, -6] }
+        pose "UpperArm_R" { rot: [0, 0, 72] }
+        pose "ForeArm_R" { rot: [16, 0, 6] }
+        pose "Foot_L" { rot: [-10, 0, 0] }
+        pose "Foot_R" { rot: [0, 0, 0] }
+        ik "Shin_L" { target: [0.14, 0.22, 0.05], pole: [0.14, 0.55, 1.0], chain: 2 }
+        ik "Shin_R" { target: [-0.14, 0.125, 0.0], pole: [-0.14, 0.55, 1.0], chain: 2 }
+    }
+    // Loop back to 0.0
+    key 1.0 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, -0.05, 0], rot: [2, -7, 0] }
+        pose "Spine" { rot: [3, 7, 0] }
+        pose "Chest" { rot: [2, 6, 0] }
+        pose "Head" { rot: [-2, -6, 0] }
+        pose "UpperArm_L" { rot: [-22, 0, -72] }
+        pose "ForeArm_L" { rot: [14, 0, -6] }
+        pose "UpperArm_R" { rot: [24, 0, 72] }
+        pose "ForeArm_R" { rot: [26, 0, 6] }
+        pose "Foot_L" { rot: [-16, 0, 0] }
+        pose "Foot_R" { rot: [16, 0, 0] }
+        ik "Shin_L" { target: [0.14, 0.13, 0.24], pole: [0.14, 0.55, 1.0], chain: 2 }
+        ik "Shin_R" { target: [-0.14, 0.16, -0.22], pole: [-0.14, 0.55, 1.0], chain: 2 }
+    }
+}
+
+// ============================================================
+// Animation 3: Run (0.64s loop, forward lean, high knee drive & flight)
+// ============================================================
+anim "Run" {
+    rig: BotRig
+    fps: 30
+    duration: 0.64
+    loop: true
+
+    // Left foot strike, Right leg trailing
+    key 0.0 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, -0.09, 0], rot: [8, -10, 0] }
+        pose "Spine" { rot: [10, 10, 0] }
+        pose "Chest" { rot: [8, 8, 0] }
+        pose "Head" { rot: [-14, -8, 0] }
+        pose "UpperArm_L" { rot: [-42, 0, -70] }
+        pose "ForeArm_L" { rot: [75, 0, -8] }
+        pose "UpperArm_R" { rot: [46, 0, 70] }
+        pose "ForeArm_R" { rot: [85, 0, 8] }
+        pose "Foot_L" { rot: [-14, 0, 0] }
+        pose "Foot_R" { rot: [32, 0, 0] }
+        ik "Shin_L" { target: [0.14, 0.12, 0.30], pole: [0.14, 0.60, 1.0], chain: 2 }
+        ik "Shin_R" { target: [-0.14, 0.26, -0.32], pole: [-0.14, 0.60, 1.0], chain: 2 }
+    }
+    // Left push-off & flight, Right knee drive
+    key 0.16 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0.05, 0], rot: [10, 0, -3] }
+        pose "Spine" { rot: [12, 0, 3] }
+        pose "Chest" { rot: [6, 0, 0] }
+        pose "Head" { rot: [-16, 0, 0] }
+        pose "UpperArm_L" { rot: [4, 0, -70] }
+        pose "ForeArm_L" { rot: [80, 0, -8] }
+        pose "UpperArm_R" { rot: [-4, 0, 70] }
+        pose "ForeArm_R" { rot: [80, 0, 8] }
+        pose "Foot_L" { rot: [36, 0, 0] }
+        pose "Foot_R" { rot: [-12, 0, 0] }
+        ik "Shin_L" { target: [0.14, 0.22, -0.26], pole: [0.14, 0.60, 1.0], chain: 2 }
+        ik "Shin_R" { target: [-0.14, 0.40, 0.32], pole: [-0.14, 0.75, 1.0], chain: 2 }
+    }
+    // Right foot strike, Left leg trailing
+    key 0.32 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, -0.09, 0], rot: [8, 10, 0] }
+        pose "Spine" { rot: [10, -10, 0] }
+        pose "Chest" { rot: [8, -8, 0] }
+        pose "Head" { rot: [-14, 8, 0] }
+        pose "UpperArm_L" { rot: [46, 0, -70] }
+        pose "ForeArm_L" { rot: [85, 0, -8] }
+        pose "UpperArm_R" { rot: [-42, 0, 70] }
+        pose "ForeArm_R" { rot: [75, 0, 8] }
+        pose "Foot_L" { rot: [32, 0, 0] }
+        pose "Foot_R" { rot: [-14, 0, 0] }
+        ik "Shin_L" { target: [0.14, 0.26, -0.32], pole: [0.14, 0.60, 1.0], chain: 2 }
+        ik "Shin_R" { target: [-0.14, 0.12, 0.30], pole: [-0.14, 0.60, 1.0], chain: 2 }
+    }
+    // Right push-off & flight, Left knee drive
+    key 0.48 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0.05, 0], rot: [10, 0, 3] }
+        pose "Spine" { rot: [12, 0, -3] }
+        pose "Chest" { rot: [6, 0, 0] }
+        pose "Head" { rot: [-16, 0, 0] }
+        pose "UpperArm_L" { rot: [-4, 0, -70] }
+        pose "ForeArm_L" { rot: [80, 0, -8] }
+        pose "UpperArm_R" { rot: [4, 0, 70] }
+        pose "ForeArm_R" { rot: [80, 0, 8] }
+        pose "Foot_L" { rot: [-12, 0, 0] }
+        pose "Foot_R" { rot: [36, 0, 0] }
+        ik "Shin_L" { target: [0.14, 0.40, 0.32], pole: [0.14, 0.75, 1.0], chain: 2 }
+        ik "Shin_R" { target: [-0.14, 0.22, -0.26], pole: [-0.14, 0.60, 1.0], chain: 2 }
+    }
+    // Loop back to 0.0
+    key 0.64 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, -0.09, 0], rot: [8, -10, 0] }
+        pose "Spine" { rot: [10, 10, 0] }
+        pose "Chest" { rot: [8, 8, 0] }
+        pose "Head" { rot: [-14, -8, 0] }
+        pose "UpperArm_L" { rot: [-42, 0, -70] }
+        pose "ForeArm_L" { rot: [75, 0, -8] }
+        pose "UpperArm_R" { rot: [46, 0, 70] }
+        pose "ForeArm_R" { rot: [85, 0, 8] }
+        pose "Foot_L" { rot: [-14, 0, 0] }
+        pose "Foot_R" { rot: [32, 0, 0] }
+        ik "Shin_L" { target: [0.14, 0.12, 0.30], pole: [0.14, 0.60, 1.0], chain: 2 }
+        ik "Shin_R" { target: [-0.14, 0.26, -0.32], pole: [-0.14, 0.60, 1.0], chain: 2 }
+    }
+}
+
+// ============================================================
+// Animation 4: Jump (1.2s clip: crouch -> launch -> tuck -> land)
+// ============================================================
+anim "Jump" {
+    rig: BotRig
+    fps: 30
+    duration: 1.2
+    loop: false
+
+    // Neutral start
+    key 0.0 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0, 0], rot: [0, 0, 0] }
+        pose "Spine" { rot: [0, 0, 0] }
+        pose "Chest" { rot: [0, 0, 0] }
+        pose "Head" { rot: [0, 0, 0] }
+        pose "UpperArm_L" { rot: [0, 0, -72] }
+        pose "ForeArm_L" { rot: [14, 0, -6] }
+        pose "UpperArm_R" { rot: [0, 0, 72] }
+        pose "ForeArm_R" { rot: [14, 0, 6] }
+        pose "Thigh_L" { rot: [0, 0, 0] }
+        pose "Shin_L" { rot: [0, 0, 0] }
+        pose "Foot_L" { rot: [0, 0, 0] }
+        pose "Thigh_R" { rot: [0, 0, 0] }
+        pose "Shin_R" { rot: [0, 0, 0] }
+        pose "Foot_R" { rot: [0, 0, 0] }
+    }
+    // Anticipation crouch (arms swing back, knees bend)
+    key 0.20 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, -0.19, 0], rot: [4, 0, 0] }
+        pose "Spine" { rot: [18, 0, 0] }
+        pose "Chest" { rot: [14, 0, 0] }
+        pose "Head" { rot: [-16, 0, 0] }
+        pose "UpperArm_L" { rot: [-38, 0, -68] }
+        pose "ForeArm_L" { rot: [28, 0, -6] }
+        pose "UpperArm_R" { rot: [-38, 0, 68] }
+        pose "ForeArm_R" { rot: [28, 0, 6] }
+        pose "Thigh_L" { rot: [48, 0, 0] }
+        pose "Shin_L" { rot: [-88, 0, 0] }
+        pose "Foot_L" { rot: [36, 0, 0] }
+        pose "Thigh_R" { rot: [48, 0, 0] }
+        pose "Shin_R" { rot: [-88, 0, 0] }
+        pose "Foot_R" { rot: [36, 0, 0] }
+    }
+    // Launch push-off (full extension, arms swing up)
+    key 0.36 {
+        ease: "ease_out"
+        pose "Pelvis" { pos: [0, 0.08, 0], rot: [-4, 0, 0] }
+        pose "Spine" { rot: [-6, 0, 0] }
+        pose "Chest" { rot: [-4, 0, 0] }
+        pose "Head" { rot: [6, 0, 0] }
+        pose "UpperArm_L" { rot: [55, 0, -55] }
+        pose "ForeArm_L" { rot: [20, 0, -6] }
+        pose "UpperArm_R" { rot: [55, 0, 55] }
+        pose "ForeArm_R" { rot: [20, 0, 6] }
+        pose "Thigh_L" { rot: [-8, 0, 0] }
+        pose "Shin_L" { rot: [-6, 0, 0] }
+        pose "Foot_L" { rot: [44, 0, 0] }
+        pose "Thigh_R" { rot: [-8, 0, 0] }
+        pose "Shin_R" { rot: [-6, 0, 0] }
+        pose "Foot_R" { rot: [44, 0, 0] }
+    }
+    // Apex mid-air tuck
+    key 0.62 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0.58, 0], rot: [6, 0, 0] }
+        pose "Spine" { rot: [10, 0, 0] }
+        pose "Chest" { rot: [6, 0, 0] }
+        pose "Head" { rot: [-8, 0, 0] }
+        pose "UpperArm_L" { rot: [38, 0, -35] }
+        pose "ForeArm_L" { rot: [52, 0, -10] }
+        pose "UpperArm_R" { rot: [38, 0, 35] }
+        pose "ForeArm_R" { rot: [52, 0, 10] }
+        pose "Thigh_L" { rot: [58, 0, 0] }
+        pose "Shin_L" { rot: [-92, 0, 0] }
+        pose "Foot_L" { rot: [-18, 0, 0] }
+        pose "Thigh_R" { rot: [42, 0, 0] }
+        pose "Shin_R" { rot: [-78, 0, 0] }
+        pose "Foot_R" { rot: [-18, 0, 0] }
+    }
+    // Descent reach
+    key 0.86 {
+        ease: "ease_in"
+        pose "Pelvis" { pos: [0, 0.14, 0], rot: [4, 0, 0] }
+        pose "Spine" { rot: [6, 0, 0] }
+        pose "Chest" { rot: [4, 0, 0] }
+        pose "Head" { rot: [-6, 0, 0] }
+        pose "UpperArm_L" { rot: [12, 0, -48] }
+        pose "ForeArm_L" { rot: [30, 0, -8] }
+        pose "UpperArm_R" { rot: [12, 0, 48] }
+        pose "ForeArm_R" { rot: [30, 0, 8] }
+        pose "Thigh_L" { rot: [18, 0, 0] }
+        pose "Shin_L" { rot: [-26, 0, 0] }
+        pose "Foot_L" { rot: [12, 0, 0] }
+        pose "Thigh_R" { rot: [18, 0, 0] }
+        pose "Shin_R" { rot: [-26, 0, 0] }
+        pose "Foot_R" { rot: [12, 0, 0] }
+    }
+    // Landing impact absorb
+    key 0.98 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, -0.16, 0], rot: [4, 0, 0] }
+        pose "Spine" { rot: [16, 0, 0] }
+        pose "Chest" { rot: [10, 0, 0] }
+        pose "Head" { rot: [-14, 0, 0] }
+        pose "UpperArm_L" { rot: [-22, 0, -64] }
+        pose "ForeArm_L" { rot: [34, 0, -6] }
+        pose "UpperArm_R" { rot: [-22, 0, 64] }
+        pose "ForeArm_R" { rot: [34, 0, 6] }
+        pose "Thigh_L" { rot: [44, 0, 0] }
+        pose "Shin_L" { rot: [-82, 0, 0] }
+        pose "Foot_L" { rot: [34, 0, 0] }
+        pose "Thigh_R" { rot: [44, 0, 0] }
+        pose "Shin_R" { rot: [-82, 0, 0] }
+        pose "Foot_R" { rot: [34, 0, 0] }
+    }
+    // Recover to neutral
+    key 1.2 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0, 0], rot: [0, 0, 0] }
+        pose "Spine" { rot: [0, 0, 0] }
+        pose "Chest" { rot: [0, 0, 0] }
+        pose "Head" { rot: [0, 0, 0] }
+        pose "UpperArm_L" { rot: [0, 0, -72] }
+        pose "ForeArm_L" { rot: [14, 0, -6] }
+        pose "UpperArm_R" { rot: [0, 0, 72] }
+        pose "ForeArm_R" { rot: [14, 0, 6] }
+        pose "Thigh_L" { rot: [0, 0, 0] }
+        pose "Shin_L" { rot: [0, 0, 0] }
+        pose "Foot_L" { rot: [0, 0, 0] }
+        pose "Thigh_R" { rot: [0, 0, 0] }
+        pose "Shin_R" { rot: [0, 0, 0] }
+        pose "Foot_R" { rot: [0, 0, 0] }
+    }
+}

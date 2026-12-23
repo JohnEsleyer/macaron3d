@@ -55,3 +55,6 @@ codebase.txt
 # Macaron playground — local testing (not committed)
 playground/
 
+# Ignore all directories starting with an underscore
+_*/
+

@@ -3,11 +3,9 @@ package lang
 import (
 	"fmt"
 	"math"
-	"path/filepath"
 	"sort"
 	"strings"
 
-	"macaron/pkg/io"
 	"macaron/pkg/mesh"
 
 	rl "github.com/gen2brain/raylib-go/raylib"
@@ -1582,45 +1580,6 @@ func (ev *Evaluator) callBuiltin(name string, args []boundArg, line, col int) (V
 		return Value{}, nil
 	}
 
-	if name == "import_anim" {
-		pv, ok := resolveArg(args, 0, "path", "file")
-		if !ok || pv.Kind != valStr {
-			return Value{}, fmt.Errorf("%d:%d: import_anim requires a .glb path string", line, col)
-		}
-		rName := ""
-		if rv, ok := resolveArg(args, 1, "rig"); ok {
-			if rv.Kind == valRig {
-				rName = rv.RigName
-			} else if rv.Kind == valStr {
-				rName = rv.Str
-			}
-		}
-		if rName == "" && len(ev.res.Rigs) > 0 {
-			rName = ev.res.Rigs[0].Name
-		}
-		ri, ok := ev.rigByName[rName]
-		if !ok {
-			return Value{}, fmt.Errorf("%d:%d: import_anim: unknown rig %q", line, col, rName)
-		}
-		clipName := ""
-		if nv, ok := resolveArg(args, 2, "name"); ok && nv.Kind == valStr {
-			clipName = nv.Str
-		}
-		fullPath := pv.Str
-		if !filepath.IsAbs(fullPath) && ev.baseDir != "" {
-			fullPath = filepath.Join(ev.baseDir, fullPath)
-		}
-		clip, err := io.ImportMixamoGLB(fullPath, clipName, &ev.res.Rigs[ri])
-		if err != nil {
-			return Value{}, fmt.Errorf("%d:%d: import_anim: %v", line, col, err)
-		}
-		if lv, ok := resolveArg(args, 3, "loop"); ok && lv.Kind == valBool {
-			clip.Loop = lv.Bool
-		}
-		ev.res.Anims = append(ev.res.Anims, clip)
-		return Value{}, nil
-	}
-
 	switch name {
 	case "sin":
 		x, err := num(0, 0, "x")
@@ -2076,44 +2035,6 @@ func (ev *Evaluator) execMeshOp(name string, args []boundArg, line, col int) (Va
 		return Value{}, nil
 	}
 
-	if name == "import_anim" {
-		pv, ok := resolveArg(args, 0, "path", "file")
-		if !ok || pv.Kind != valStr {
-			return Value{}, fmt.Errorf("%d:%d: import_anim requires a .glb path string", line, col)
-		}
-		rName := ""
-		if rv, ok := resolveArg(args, 1, "rig"); ok {
-			if rv.Kind == valRig {
-				rName = rv.RigName
-			} else if rv.Kind == valStr {
-				rName = rv.Str
-			}
-		}
-		if rName == "" && len(ev.res.Rigs) > 0 {
-			rName = ev.res.Rigs[0].Name
-		}
-		ri, ok := ev.rigByName[rName]
-		if !ok {
-			return Value{}, fmt.Errorf("%d:%d: import_anim: unknown rig %q", line, col, rName)
-		}
-		clipName := ""
-		if nv, ok := resolveArg(args, 2, "name"); ok && nv.Kind == valStr {
-			clipName = nv.Str
-		}
-		fullPath := pv.Str
-		if !filepath.IsAbs(fullPath) && ev.baseDir != "" {
-			fullPath = filepath.Join(ev.baseDir, fullPath)
-		}
-		clip, err := io.ImportMixamoGLB(fullPath, clipName, &ev.res.Rigs[ri])
-		if err != nil {
-			return Value{}, fmt.Errorf("%d:%d: import_anim: %v", line, col, err)
-		}
-		if lv, ok := resolveArg(args, 3, "loop"); ok && lv.Kind == valBool {
-			clip.Loop = lv.Bool
-		}
-		ev.res.Anims = append(ev.res.Anims, clip)
-		return Value{}, nil
-	}
 	return Value{}, fmt.Errorf("%d:%d: unknown mesh operation or function %q", line, col, name)
 }
 

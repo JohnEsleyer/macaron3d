@@ -54,15 +54,13 @@ func Init(dir, name string) (*Project, error) {
 	if err := os.WriteFile(filepath.Join(dir, "macaron.json"), data, 0644); err != nil {
 		return nil, err
 	}
-	for _, sub := range []string{"textures", "references", "anims", ".macaron"} {
+	for _, sub := range []string{"textures", "references", ".macaron"} {
 		_ = os.MkdirAll(filepath.Join(dir, sub), 0755)
 	}
 	_ = os.WriteFile(filepath.Join(dir, ".macaron", ".gitignore"), []byte("*\n"), 0644)
 	_ = os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(".macaron/\n"), 0644)
 
-	starter := `// Bot Buddy — Macaron default prototype character (T-pose, Mixamo-ready, facing +Z)
-// Export for Mixamo:   macaron mixamo export .
-// Import Mixamo anim:  import_anim("anims/Walk.glb", rig: BotRig, name: "Walk")
+	starter := `// Bot Buddy — Macaron default prototype character (T-pose, facing +Z)
 scene "` + name + `" {
     grid: true
     bg: #1c1d20
@@ -314,7 +312,7 @@ for side in [1, -1] {
     }
 }
 
-// Relaxed Idle pose (arms brought down from T-pose; T-pose stays intact in the bind mesh for Mixamo)
+// Relaxed Idle pose (arms brought down from T-pose; T-pose stays intact in the bind mesh)
 anim "Idle" {
     rig: BotRig
     fps: 30

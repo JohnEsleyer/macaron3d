@@ -369,24 +369,6 @@ func (v *ViewerTool) reloadScript(ctx *engine.Context, applyCamera, clearOnError
 	v.showBanner(msg)
 }
 
-func (v *ViewerTool) OnExportMixamoZip(ctx *engine.Context) error {
-	root := ""
-	base := "bot_buddy"
-	if ctx.Project != nil {
-		root = ctx.Project.Root
-		if ctx.Project.Manifest.Name != "" {
-			base = ctx.Project.Manifest.Name
-		}
-	}
-	out := filepath.Join(root, base+"_mixamo.zip")
-	if err := io.ExportMixamoZip(out, ctx.Objects); err != nil {
-		v.showBanner("Mixamo export failed: " + err.Error())
-		return err
-	}
-	v.showBanner("Exported " + filepath.Base(out) + " for Mixamo")
-	return nil
-}
-
 func (v *ViewerTool) OnSave(ctx *engine.Context) error {
 	if err := ctx.SaveProject(); err != nil {
 		v.showBanner("Export failed: " + err.Error())
