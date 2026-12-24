@@ -19,12 +19,13 @@ fi
 
 echo "==> Building and installing Macaron binaries..."
 cd "$ROOT_DIR"
-go install ./cmd/macaron ./cmd/macaron-view
+go install ./cmd/macaron ./cmd/macaron-view ./cmd/macaron-code
 
 GOPATH_BIN="$(go env GOPATH)/bin"
 echo "    Installed:"
 echo "      $GOPATH_BIN/macaron"
 echo "      $GOPATH_BIN/macaron-view"
+echo "      $GOPATH_BIN/macaron-code"
 
 # VS Code records deleted extension folders in .obsolete and caches installed
 # extensions in extensions.json. Copying a folder is not enough on its own:

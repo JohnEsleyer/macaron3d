@@ -23,6 +23,7 @@ Usage:
   macaron build [file|dir|dev]     Compile a .mac scene to OBJ, GLB, or glTF
   macaron watch [file|dir|dev]     Rebuild automatically whenever the scene changes
   macaron view  [file|dir|dev]     Launch the live-preview viewer (macaron-view)
+  macaron code  [file|dir|dev]     Launch the custom .mac code editor (macaron-code)
   macaron status [path|dev]        Show project manifest and script information
   macaron doctor [path|dev]        Validate project layout
   macaron dev                      Show status for the playground/ project
@@ -138,8 +139,7 @@ func runWatchLoop(scriptPath string, proj *project.Project, outPath string) {
 	}
 }
 
-func launchViewer(args []string) error {
-	name := "macaron-view"
+func launchSibling(name string, args []string) error {
 	if exe, err := os.Executable(); err == nil {
 		sibling := filepath.Join(filepath.Dir(exe), name)
 		if _, err := os.Stat(sibling); err == nil {
@@ -151,6 +151,10 @@ func launchViewer(args []string) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
+}
+
+func launchViewer(args []string) error {
+	return launchSibling("macaron-view", args)
 }
 
 func main() {
@@ -302,6 +306,12 @@ func main() {
 	case "view":
 		if err := launchViewer(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "failed to launch macaron-view:", err)
+			os.Exit(1)
+		}
+
+	case "code":
+		if err := launchSibling("macaron-code", os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "failed to launch macaron-code:", err)
 			os.Exit(1)
 		}
 

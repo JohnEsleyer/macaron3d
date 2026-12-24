@@ -1,11 +1,11 @@
 // Stylized Game Character — full humanoid rig, smooth + rigid skinning, Idle / Walk / Wave clips
 scene "Stylized Character" {
     grid: true
-    bg: #121722
+    bg: #121723
 }
 
 camera {
-    pos: [2.8, 1.8, 3.6]
+    pos: [1.0, 1.8, 3.6]
     target: [0, 1.0, 0]
     fov: 42
 }

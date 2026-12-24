@@ -22,8 +22,9 @@ and regular enough for AI assistants to generate reliably.
 
 | Binary | Purpose |
 |--------|---------|
-| `macaron` | Project manager and headless compiler: `init`, `check`, `build`, `watch`, `view`, `status`, `doctor`, `dev` |
+| `macaron` | Project manager and headless compiler: `init`, `check`, `build`, `watch`, `view`, `code`, `status`, `doctor`, `dev` |
 | `macaron-view` | Read-only live-preview viewer with hot reload, camera controls, outliner, inspector, and topology probe |
+| `macaron-code` | Standalone `.mac` code editor window with Macaron Vivid syntax highlighting, live diagnostics, and viewer launch |
 
 Shared Go packages under `pkg/` provide the language, mesh kernel, rigging and
 animation, OBJ / glTF I/O, camera, renderer, and engine loop. The VS Code
@@ -506,6 +507,7 @@ macaron check [file|dir|dev]     Validate a scene and print mesh statistics
 macaron build [file|dir|dev]     Compile a scene to OBJ, GLB, or glTF
 macaron watch [file|dir|dev]     Re-export automatically on scene changes
 macaron view  [file|dir|dev]     Launch macaron-view
+macaron code  [file|dir|dev]     Launch macaron-code
 macaron status [path|dev]        Show manifest and script information
 macaron doctor [path|dev]        Validate project layout
 macaron dev                      Show status for playground/

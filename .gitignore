@@ -1,6 +1,7 @@
 # Binaries
 /macaron
 /macaron-view
+/macaron-code
 /bin/
 *.exe
 *.exe~
@@ -49,7 +50,6 @@ imgui.ini
 ai-memory.md
 
 # Textify — LLM context generator (local only)
-textify.yaml
 codebase.txt
 
 # Macaron playground — local testing (not committed)
@@ -57,4 +57,4 @@ playground/
 
 # Ignore all directories starting with an underscore
 _*/
-
+_*
