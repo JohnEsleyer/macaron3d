@@ -306,6 +306,9 @@ func classifyWord(word string, after rune) HighlightKind {
 	if after == ':' {
 		return HLProperty
 	}
+	if word == "as" {
+		return HLKeyword
+	}
 
 	if kw, ok := keywords[word]; ok {
 		switch kw {

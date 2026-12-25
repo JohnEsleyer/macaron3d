@@ -1,0 +1,23 @@
+// Standalone humanoid Idle animation project.
+// Swap any body part slot right inside obj "Character":
+//   import "../../head/round.mac" as custom_head
+//   replace "head" = custom_head.Head(rig_name: "BotRig")
+scene "Humanoid — Idle" {
+    grid: true
+    bg: #1c1d20
+}
+
+camera {
+    pos: [2.2, 1.5, 3.2]
+    target: [0.0, 1.05, 0.0]
+    fov: 42
+}
+
+import "../../materials.mac"
+import "../../rig.mac"
+import "../../character.mac" as bot
+import "../idle.mac"
+
+obj "Character" = bot.Bot(rig_name: "BotRig") {
+    at: [0, 0, 0]
+}

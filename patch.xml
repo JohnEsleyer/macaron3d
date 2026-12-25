@@ -1,0 +1,6854 @@
+<file path="llm.txt">
+# Macaron 3D — LLM Reference (llm.txt)
+
+> Programmatic 3D creation engine. One or more `.mac` text files define the entire scene, rigs, materials, and animations.
+> `macaron-view` renders live previews with hot reload; `macaron build` compiles headlessly to `.obj`, `.glb`, or `.gltf`.
+
+---
+
+## 1. Coordinate System & Conventions
+
+- **Right-handed, Y-up**, **+Z forward** (character faces +Z).
+- **Units**: meters (1.0 = 1m).
+- **Angles**: degrees everywhere (`rot: [rx, ry, rz]`, `camera.fov`, `smooth(angle: 45)`). Use `rad()` / `deg()` for math functions (`sin`, `cos`, `tan` take radians).
+- **Rotation order**: XYZ Euler (`X -> Y -> Z`).
+- **Colors**: `#RGB`, `#RRGGBB`, `#RRGGBBAA`, or `[r, g, b]` / `[r, g, b, a]` in `0..1`.
+- **Relative Coordinate System**:
+  - Every `obj`, `group`, `component`, and `slot` has its own local origin at `(0, 0, 0)`.
+  - Children (`child` / nested `obj` / `group` / `slot`) inherit their parent's `at`, `rot`, and `scale` transform.
+  - All primitives are generated centered at `(0, 0, 0)` in local space (e.g., `box(1, 2, 1)` sits from `y = -1` to `y = +1`; place it on the floor with `at: [0, 1, 0]`).
+  - `group` is a transform-only container node with no mesh.
+  - `slot` is a named transform-only anchor point inside an object/component that can hold default children and be replaced by callers.
+
+---
+
+## 2. File Structure & Comments
+
+- Whitespace is insignificant; newlines and `;` separate statements. `,` is also allowed between block items.
+- Line comments: `// ...`
+- Block comments: `/* ... */`
+- Project layout:
+  ```
+  project/
+  ├── macaron.json     # manifest: name, script (scene.mac), mesh (out.glb/obj)
+  ├── scene.mac        # entry scene script
+  ├── parts/*.mac      # reusable components and props (imported)
+  ├── mats/*.mac       # shared material palettes (imported)
+  ├── textures/        # PNG/JPEG textures referenced relative to project root
+  └── references/      # optional reference images
+  ```
+
+---
+
+## 3. Scene, Camera & Materials
+
+```mac
+scene "MyScene" {
+    grid: true          // bool
+    bg: #12151c         // or background: color
+}
+
+camera {
+    pos: [6, 4, 8]      // alias: at
+    target: [0, 1, 0]   // alias: look_at
+    fov: 45             // degrees
+}
+
+mat steel {
+    color: #cfd8e3
+    roughness: 0.25
+    metallic: 0.9
+    opacity: 1.0
+    double_sided: false
+    texture: "textures/steel.png"
+}
+```
+
+---
+
+## 4. Objects, Hierarchy & Relative Coordinates
+
+```mac
+obj "Floor" = plane(10) {
+    color: #2b303a
+    roughness: 0.85
+}
+
+group "Table" {
+    at: [2, 0, 0]       // Table's local (0,0,0) in world space
+    rot: [0, 30, 0]
+
+    // Everything inside Table is positioned relative to Table's (0,0,0):
+    child "Top" = box(2.0, 0.12, 1.2) {
+        at: [0, 0.8, 0]
+        color: #7c4a26
+    }
+    for ix in [-0.85, 0.85] {
+        for iz in [-0.45, 0.45] {
+            child "Leg_" + ix + "_" + iz = box(0.1, 0.74, 0.1) {
+                at: [ix, 0.37, iz]
+                color: #52301a
+            }
+        }
+    }
+}
+```
+
+Object properties (usable in `obj`, `child`, `group`, `slot`):
+- `at` / `pos` / `position`: `[x, y, z]`
+- `rot` / `rotation`: `[rx, ry, rz]` (degrees)
+- `scale`: number or `[sx, sy, sz]`
+- `material` / `mat`: material reference (`steel`) or name string (`"steel"`)
+- `color`: color override
+- `roughness`, `metallic`, `opacity`: number overrides
+- `texture`: path string override
+- `double_sided`, `visible`, `wireframe`: bool
+- `rig`: rig reference or name string
+
+---
+
+## 5. Multi-File Support & Import System
+
+Paths resolve relative to the **importing file's directory**. `.mac` extension is optional if omitted. Circular imports are detected and reported with file paths. Imported dependencies are automatically tracked for hot reload in `macaron-view` and `macaron watch`.
+
+### Unaliased import (include-once)
+Evaluates the file once (cached per absolute path), exports its `let`, `fn`, `mat`, `component`, and `rig` bindings into the current scope, and merges any top-level objects/rigs/anims into the scene.
+```mac
+import "mats/palette.mac"
+import "parts/furniture.mac"
+```
+
+### Aliased import (isolated module & composable prefab)
+Evaluates the file into an isolated namespace **without** polluting the caller's scope or scene. Access exports via `alias.symbol`, or place the **entire file** as a composable prefab in the parent's coordinate system.
+```mac
+import "parts/wheel.mac" as wheel
+import "props/sword.mac" as sword
+
+// Use exported component or material:
+obj "FL" = wheel.Wheel(radius: 0.45) {
+    at: [-0.9, 0.45, 1.2]
+}
+
+// Compose an entire .mac file as a single object at local (0,0,0):
+obj "Weapon" = sword {
+    at: [0.5, 1.1, 0.2]
+    rot: [0, 0, -30]
+}
+```
+
+---
+
+## 6. Composable Objects: `component`, `slot`, `replace`
+
+A `component` defines a **pure, reusable, parameterized object hierarchy** centered at `(0, 0, 0)` in its own local coordinate system. Calling a component returns a prefab value (it does **not** emit objects until placed with `obj`/`child` or `replace`).
+
+### Defining a component with default parameters
+```mac
+component Wheel(radius = 0.4, width = 0.2, rim_color = #cfd8e3, tire_color = #22262e) {
+    child "Tire" = cylinder(radius, width, segments: 20) {
+        rot: [0, 0, 90]
+        color: tire_color
+        smooth(angle: 45)
+    }
+    child "Rim" = cylinder(radius * 0.55, width + 0.02, segments: 12) {
+        rot: [0, 0, 90]
+        color: rim_color
+    }
+    // Named attachment point with optional default geometry:
+    slot "hubcap" {
+        at: [width * 0.5 + 0.01, 0, 0]
+        child "DefaultCap" = sphere(radius * 0.2, rings: 6, segments: 10) {
+            scale: [0.4, 1, 1]
+            color: #ffaa22
+        }
+    }
+}
+```
+
+### Storing & reusing configured prefabs
+```mac
+let front_wheel = Wheel(radius: 0.42, rim_color: #3be8ff)
+
+obj "Wheel_FL" = front_wheel { at: [-0.95, 0.42, 1.2] }
+obj "Wheel_FR" = front_wheel { at: [ 0.95, 0.42, 1.2] }
+```
+
+### Replacing slots or named child objects (`replace`)
+`replace` swaps a declared `slot` (or any named child object inside the instantiated hierarchy) while **preserving its local coordinate system** (`at`, `rot`, `scale`). Transforms inside the `replace` block are **relative to the slot's origin**.
+
+```mac
+component StarCap(color = #ffd84d) {
+    child "Star" = cone(0.08, 0.06, segments: 5) {
+        rot: [0, 0, -90]
+        color: color
+    }
+}
+
+component Car(wheel_type = Wheel, wheel_r = 0.4, length = 3.2) {
+    child "Chassis" = box(1.7, 0.45, length) {
+        at: [0, wheel_r + 0.15, 0]
+        color: #e04f3b
+    }
+    // Higher-order composition: wheel_type can be passed in by parent!
+    obj "FL" = wheel_type(radius: wheel_r) { at: [-0.92, wheel_r,  length * 0.35] }
+    obj "FR" = wheel_type(radius: wheel_r) { at: [ 0.92, wheel_r,  length * 0.35] }
+    obj "RL" = wheel_type(radius: wheel_r) { at: [-0.92, wheel_r, -length * 0.35] }
+    obj "RR" = wheel_type(radius: wheel_r) { at: [ 0.92, wheel_r, -length * 0.35] }
+
+    slot "roof" {
+        at: [0, wheel_r + 0.38, -0.2]
+        child "Cabin" = box(1.4, 0.55, 1.5) {
+            at: [0, 0.275, 0]
+            color: #dde4ee
+        }
+    }
+}
+
+obj "HeroCar" = Car(wheel_r: 0.45, length: 3.6) {
+    at: [0, 0, 0]
+    // Replace a slot with a different component:
+    replace "roof" = box(1.5, 0.2, 1.8) {
+        at: [0, 0.1, 0]       // relative to "roof" slot!
+        color: #2c313d
+    }
+    // Replace a nested slot using dot path:
+    replace "FL.hubcap" = StarCap(color: #3be8ff)
+    // Remove/empty a slot completely:
+    replace "FR.hubcap" {}
+    // Custom inline children inside a replaced slot:
+    replace "RL.hubcap" {
+        child "Bolt" = cylinder(0.05, 0.04, segments: 6) { rot: [0, 0, 90] }
+    }
+}
+```
+
+### `replace` resolution order
+1. Dot-path (e.g. `"FL.hubcap"`): walks children/slots segment by segment from the current object.
+2. Direct child slot matching the name.
+3. Direct child object matching the name.
+4. Descendant slot matching the name.
+5. Descendant object matching the name.
+
+---
+
+## 7. Variables, Functions, Loops, Conditionals
+
+```mac
+let h = 3.0
+h = 4.0                 // reassign existing variable
+
+fn arch_height(x, span = 4.0) {
+    return max(0, 1 - (x / span) * (x / span)) * 2.0
+}
+
+for i in 0..8 {         // exclusive range: 0, 1, ..., 7
+    obj "Post_" + i = cylinder(0.08, 1.5, segments: 8) {
+        at: [cos(rad(i * 45)) * 2, 0.75, sin(rad(i * 45)) * 2]
+    }
+}
+
+for item in [["A", -1], ["B", 1]] {
+    let label = item[0]
+    let x = item[1]
+    obj label = cube(0.5) { at: [x, 0.25, 0] }
+}
+
+if h > 2 && true {
+    obj "Cap" = cube(1) { at: [0, h + 0.5, 0] }
+} else if h == 2 {
+    obj "Mid" = cube(0.75) { at: [0, h + 0.375, 0] }
+} else {
+    obj "Low" = cube(0.5) { at: [0, h + 0.25, 0] }
+}
+```
+
+- Operators: `+`, `-`, `*`, `/`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!`, `..`
+- String concatenation: `"Post_" + i`
+- Vector math: `[1, 2, 3] + [4, 5, 6]`, `[1, 2, 3] * 2`, `-[1, 2, 3]`
+- Member access: `v.x`, `v.y`, `v.z`, `v.w`, `c.r`, `c.g`, `c.b`, `c.a`, `list.len`, `module.export`
+- Constants: `PI`, `TAU`, `X = 0`, `Y = 1`, `Z = 2`
+- Math builtins: `sin`, `cos`, `tan`, `abs`, `sqrt`, `floor`, `ceil`, `round`, `rad`, `deg`, `pow`, `min`, `max`, `clamp`, `lerp`
+- Value builtins: `rgb(r, g, b)`, `rgba(r, g, b, a)`, `vec2(x, y)`, `vec3(x, y, z)`
+- Both `fn` and `component` support positional and named arguments plus optional default values (`param = expr`).
+
+---
+
+## 8. Primitives (all centered at local `[0, 0, 0]`)
+
+| Primitive | Parameters (positional or named) & defaults |
+|-----------|---------------------------------------------|
+| `cube(size)` | `size = 1.0` |
+| `box(w, h, d)` | `w/width = 1`, `h/height = 1`, `d/depth = 1` |
+| `plane(size)` | `size = 2.0` (lies on XZ plane, Y = 0) |
+| `quad(w, h)` | `w/width = 2`, `h/height = 2` (faces +Z, upright UVs) |
+| `sphere(radius, rings, segments)` | `r = 1.0`, `rings = 12`, `segments/seg = 16` |
+| `cylinder(radius, height, segments)` | `r = 0.5`, `h = 2.0`, `segments/seg = 16` (Y-axis) |
+| `cone(radius, height, segments)` | `r = 0.5`, `h = 2.0`, `segments/seg = 16` (Y-axis, tip at +h/2) |
+| `torus(major, minor, major_seg, minor_seg)` | `major/R = 1.0`, `minor/r = 0.3`, `major_seg = 24`, `minor_seg = 12` |
+| `circle(radius, segments)` | `r = 1.0`, `segments/seg = 16` (XZ plane) |
+| `poly(verts: [...], faces: [...])` | explicit vertex positions `[[x,y,z],...]` and CCW face indices `[[i,j,k,...],...]` |
+
+---
+
+## 9. Mesh Operations (inside `obj` / `child` body)
+
+| Operation | Parameters |
+|-----------|------------|
+| `extrude(face: n, dist: d)` | `face/f` or `faces: [...]`, `dist/distance/d = 0.5` |
+| `inset(face: n, factor: f)` | `face/f = 0`, `factor/amount = 0.2` |
+| `subdivide(face: n)` | omit `face` to subdivide all faces |
+| `loopcut(edge: n, cuts: c, slide: s)` | `edge/e = 0`, `cuts/n = 1`, `slide = 0` (`-0.95..0.95`) |
+| `delete_face(face: n)` | `face/f = 0` |
+| `delete_edge(edge: n)` | `edge/e = 0` |
+| `dissolve_edge(edge: n)` | `edge/e = 0` |
+| `mirror(axis: X, threshold: t)` | `axis = X`, `threshold/merge = 0.01` |
+| `solidify(thickness: t, offset: o)` | `thickness/t = 0.15`, `offset = -1.0` |
+| `smooth(angle: a)` | `angle = 45.0` |
+| `flat()` | flat normals |
+| `uv_box(scale: s)` | `scale = 1.0` |
+| `uv_planar()` | planar UV projection |
+| `uv_pack(margin: m)` | `margin = 0.02` |
+| `uv_swatch(u: u, v: v)` | collapse UVs to palette point `(u, v)` |
+| `weld(tolerance: t)` | `tolerance = 0.001` |
+| `triangulate()` | fan-triangulate n-gons |
+| `translate(x, y, z)` | shift vertices in local mesh space |
+| `rotate_mesh(x, y, z)` | rotate vertices (degrees) in local mesh space |
+| `scale_mesh(x, y, z)` | scale vertices in local mesh space |
+
+**Box default face indices** (for `extrude`/`inset`): `0` = +Z (front), `1` = -Z (back), `2` = -X (left), `3` = +X (right), `4` = +Y (top), `5` = -Y (bottom).
+
+---
+
+## 10. Rigging, Skinning, IK & Animation
+
+```mac
+rig "HeroRig" {
+    bone "Pelvis" {
+        head: [0, 0.9, 0]
+        tail: [0, 1.1, 0]
+        radius: 0.22
+    }
+    bone "Spine" {
+        parent: "Pelvis"    // inherits Pelvis tail as head if omitted
+        tail: [0, 1.4, 0]
+    }
+    bone "UpperArm_L" {
+        parent: "Spine"
+        head: [0.3, 1.35, 0]
+        tail: [0.65, 1.1, 0]
+    }
+    mirror_bones(from: "_L", to: "_R", axis: X)
+}
+
+// Smooth skinning (deforming mesh — add loopcuts near joints!)
+obj "Torso" = box(0.46, 0.66, 0.28) {
+    at: [0, 1.21, 0]
+    loopcut(edge: 1, cuts: 3)
+    rig: HeroRig
+    skin(mode: "smooth", falloff: 2.5, max_influences: 3)
+    smooth_weights(iterations: 2, factor: 0.45)
+    prune_weights(threshold: 0.01)
+    normalize_weights()
+}
+
+// Rigid attachment (hard-surface armor, props, robot limbs)
+obj "Helmet" = box(0.36, 0.36, 0.36) {
+    at: [0, 1.85, 0]
+    rig: HeroRig
+    attach(bone: "Head")
+}
+
+// Localized weight painting override
+// weight(bone: "Spine", center: [0, 1.3, 0], radius: 0.4, strength: 0.8)
+
+anim "Walk" {
+    rig: HeroRig
+    fps: 30
+    duration: 1.0
+    loop: true
+
+    key 0.0 {
+        ease: "smooth"      // "linear" | "smooth" | "ease_in" | "ease_out" | "step"
+        pose "Spine" { rot: [4, 6, 0], pos: [0, 0, 0], scale: [1, 1, 1] }
+        ik "Shin_L" { target: [0.15, 0.14, 0.28], pole: [0.15, 0.55, 1.0], chain: 2 }
+    }
+    key 0.5 {
+        ease: "smooth"
+        pose "Spine" { rot: [4, -6, 0] }
+        ik "Shin_L" { target: [0.15, 0.10, -0.24], pole: [0.15, 0.55, 1.0], chain: 2 }
+    }
+    key 1.0 {
+        ease: "smooth"
+        pose "Spine" { rot: [4, 6, 0] }
+        ik "Shin_L" { target: [0.15, 0.14, 0.28], pole: [0.15, 0.55, 1.0], chain: 2 }
+    }
+}
+```
+
+Bone properties: `head`, `tail`, `parent`, `roll`, `radius`/`r`, `weight`, `deform`, `length`.
+Notes:
+- Rigged objects have their local `at`/`rot`/`scale` baked into vertices at compile time to match the glTF 2.0 skinned-mesh spec. Do not nest rigged meshes under moving `group`s if exporting glTF.
+- IK targets are baked into FK bone rotations at compile time.
+- Rigged scenes must be exported to `.glb` or `.gltf` (not `.obj`) to preserve skeletons, skin weights, and animations.
+- `macaron check` validates duplicate bone names, invalid/cyclic parents, zero-length bones, and unweighted vertices.
+
+---
+
+## 11. CLI & Viewer Controls
+
+### CLI
+```text
+macaron init <name>              Create project (macaron.json + scene.mac)
+macaron check [file|dir|dev]     Validate syntax, mesh stats, rigs, weights
+macaron build [file|dir|dev]     Compile to OBJ/GLB/glTF (-o path, --glb, --gltf, --obj)
+macaron watch [file|dir|dev]     Auto-rebuild when script OR any imported file changes
+macaron view  [file|dir|dev]     Launch macaron-view
+macaron code  [file|dir|dev]     Launch macaron-code
+macaron status [path|dev]        Print manifest and script status
+macaron doctor [path|dev]        Validate project layout
+```
+
+### `macaron-view` Controls
+| Input | Action |
+|-------|--------|
+| MMB drag / Alt+LMB drag | Orbit |
+| Shift+MMB drag | Pan |
+| Wheel | Zoom |
+| LMB click | Select object |
+| `F` | Focus selected object |
+| `F5` | Force reload script |
+| `Ctrl+S` | Export manifest mesh & save `macaron.json` |
+| `Z` | Cycle Studio / Wireframe / X-Ray |
+| `I` | Toggle face/edge/vertex Index Probe |
+| `B` | Toggle skeleton / bone visualization (also in Scene menu & Inspector) |
+| `N` | Toggle vertex normals |
+| `G` | Toggle grid / axis ticks |
+| `Space` | Play / Pause animation |
+| `[` / `]` | Previous / Next animation clip |
+| `Tab` | Toggle Zen mode (hide/show panels) |
+| `Numpad 1/3/7` (Ctrl for opposite) | Front/Right/Top (Back/Left/Bottom) |
+| `Numpad 5` | Toggle Orthographic |
+
+---
+
+## 12. Authoring Best Practices for LLMs
+
+1. **Always ground objects cleanly**: `cylinder(r, h)` and `box(w, h, d)` are centered at `y = 0`, so set `at: [x, h / 2, z]` to sit on the ground plane.
+2. **Compose with `component` + `slot` + `replace`**: Extract repeating assemblies (wheels, pillars, limbs, turrets, modular walls) into `component`s with sensible defaults, and keep each component centered at `(0, 0, 0)`.
+3. **Split large scenes across files**: Put shared materials in `mats/*.mac`, reusable parts in `parts/*.mac`, and assemble in `scene.mac` with `import "..." as alias`.
+4. **Use `attach(bone: ...)` for hard-surface/robots**, `skin(...)` + `loopcut(...)` for bendable organic meshes.
+5. **Run `macaron check`** after writing scenes to catch syntax errors, bad face indices, unknown bones/rigs, and unweighted vertices.
+6. **Avoid `fn` when you want a multi-object hierarchy**: `fn` returns a single `mesh.Data` (or number/list/material); `component` returns a full multi-object `valPrefab` with relative coordinates, materials, and slots.
+7. **Common mistake — forgetting `key` wrap-around**: For looping animations, repeat the `key 0.0` pose at `key duration` for smooth looping.
+</file>
+
+<file path="pkg/lang/token.go">
+package lang
+
+import "fmt"
+
+// TokenType identifies a lexical token in a .mac scene file.
+type TokenType int
+
+const (
+	TokEOF TokenType = iota
+	TokIdent
+	TokNumber
+	TokString
+	TokColor // #rgb, #rrggbb or #rrggbbaa
+
+	// Keywords
+	TokScene
+	TokCamera
+	TokMat
+	TokObj
+	TokChild
+	TokGroup
+	TokImport
+	TokComponent
+	TokSlot
+	TokReplace
+	TokRig
+	TokBone
+	TokAnim
+	TokKey
+	TokPose
+	TokIK
+	TokLet
+	TokFn
+	TokFor
+	TokIn
+	TokIf
+	TokElse
+	TokReturn
+	TokTrue
+	TokFalse
+
+	// Operators and delimiters
+	TokAssign // =
+	TokEq     // ==
+	TokNeq    // !=
+	TokLt     // <
+	TokLte    // <=
+	TokGt     // >
+	TokGte    // >=
+	TokAnd    // &&
+	TokOr     // ||
+	TokNot    // !
+	TokPlus   // +
+	TokMinus  // -
+	TokStar   // *
+	TokSlash  // /
+	TokMod    // %
+	TokDotDot // ..
+	TokDot    // .
+	TokComma  // ,
+	TokColon  // :
+	TokSemi   // ;
+	TokLParen // (
+	TokRParen // )
+	TokLBrace // {
+	TokRBrace // }
+	TokLBrack // [
+	TokRBrack // ]
+)
+
+var keywords = map[string]TokenType{
+	"scene":     TokScene,
+	"camera":    TokCamera,
+	"mat":       TokMat,
+	"obj":       TokObj,
+	"child":     TokChild,
+	"group":     TokGroup,
+	"import":    TokImport,
+	"component": TokComponent,
+	"slot":      TokSlot,
+	"replace":   TokReplace,
+	"rig":       TokRig,
+	"bone":      TokBone,
+	"anim":      TokAnim,
+	"key":       TokKey,
+	"pose":      TokPose,
+	"ik":        TokIK,
+	"let":       TokLet,
+	"fn":        TokFn,
+	"for":       TokFor,
+	"in":        TokIn,
+	"if":        TokIf,
+	"else":      TokElse,
+	"return":    TokReturn,
+	"true":      TokTrue,
+	"false":     TokFalse,
+}
+
+func (t TokenType) String() string {
+	switch t {
+	case TokEOF:
+		return "end of file"
+	case TokIdent:
+		return "identifier"
+	case TokNumber:
+		return "number"
+	case TokString:
+		return "string"
+	case TokColor:
+		return "color"
+	case TokAssign:
+		return "'='"
+	case TokEq:
+		return "'=='"
+	case TokNeq:
+		return "'!='"
+	case TokLt:
+		return "'<'"
+	case TokLte:
+		return "'<='"
+	case TokGt:
+		return "'>'"
+	case TokGte:
+		return "'>='"
+	case TokAnd:
+		return "'&&'"
+	case TokOr:
+		return "'||'"
+	case TokNot:
+		return "'!'"
+	case TokPlus:
+		return "'+'"
+	case TokMinus:
+		return "'-'"
+	case TokStar:
+		return "'*'"
+	case TokSlash:
+		return "'/'"
+	case TokMod:
+		return "'%'"
+	case TokDotDot:
+		return "'..'"
+	case TokDot:
+		return "'.'"
+	case TokComma:
+		return "','"
+	case TokColon:
+		return "':'"
+	case TokSemi:
+		return "';'"
+	case TokLParen:
+		return "'('"
+	case TokRParen:
+		return "')'"
+	case TokLBrace:
+		return "'{'"
+	case TokRBrace:
+		return "'}'"
+	case TokLBrack:
+		return "'['"
+	case TokRBrack:
+		return "']'"
+	default:
+		for lit, tt := range keywords {
+			if tt == t {
+				return "'" + lit + "'"
+			}
+		}
+		return "token"
+	}
+}
+
+type Token struct {
+	Type TokenType
+	Lit  string
+	Line int
+	Col  int
+}
+
+func (t Token) Pos() string {
+	return fmt.Sprintf("%d:%d", t.Line, t.Col)
+}
+
+// IsNameLike reports whether the token can serve as a property key or named argument before ':'.
+func (t TokenType) IsNameLike() bool {
+	if t == TokIdent {
+		return true
+	}
+	switch t {
+	case TokScene, TokCamera, TokMat, TokObj, TokChild, TokGroup,
+		TokImport, TokComponent, TokSlot, TokReplace,
+		TokRig, TokBone, TokAnim, TokKey, TokPose, TokIK:
+		return true
+	}
+	return false
+}
+
+type Lexer struct {
+	src  []rune
+	pos  int
+	line int
+	col  int
+}
+
+func NewLexer(input string) *Lexer {
+	return &Lexer{src: []rune(input), line: 1, col: 1}
+}
+
+func (l *Lexer) peek(offset int) rune {
+	idx := l.pos + offset
+	if idx < 0 || idx >= len(l.src) {
+		return 0
+	}
+	return l.src[idx]
+}
+
+func (l *Lexer) advance() rune {
+	if l.pos >= len(l.src) {
+		return 0
+	}
+	ch := l.src[l.pos]
+	l.pos++
+	if ch == '\n' {
+		l.line++
+		l.col = 1
+	} else {
+		l.col++
+	}
+	return ch
+}
+
+func (l *Lexer) skipWSAndComments() error {
+	for l.pos < len(l.src) {
+		ch := l.peek(0)
+		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
+			l.advance()
+			continue
+		}
+		if ch == '/' && l.peek(1) == '/' {
+			for l.pos < len(l.src) && l.peek(0) != '\n' {
+				l.advance()
+			}
+			continue
+		}
+		if ch == '/' && l.peek(1) == '*' {
+			startLine, startCol := l.line, l.col
+			l.advance()
+			l.advance()
+			closed := false
+			for l.pos < len(l.src) {
+				if l.peek(0) == '*' && l.peek(1) == '/' {
+					l.advance()
+					l.advance()
+					closed = true
+					break
+				}
+				l.advance()
+			}
+			if !closed {
+				return fmt.Errorf("%d:%d: unterminated block comment", startLine, startCol)
+			}
+			continue
+		}
+		break
+	}
+	return nil
+}
+
+func isIdentStart(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_'
+}
+
+func isIdentCont(r rune) bool {
+	return isIdentStart(r) || (r >= '0' && r <= '9')
+}
+
+func isHex(r rune) bool {
+	return (r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')
+}
+
+func (l *Lexer) Tokenize() ([]Token, error) {
+	var tokens []Token
+	for {
+		if err := l.skipWSAndComments(); err != nil {
+			return nil, err
+		}
+		line, col := l.line, l.col
+		ch := l.peek(0)
+		if ch == 0 {
+			tokens = append(tokens, Token{Type: TokEOF, Line: line, Col: col})
+			return tokens, nil
+		}
+
+		if ch == '"' {
+			l.advance()
+			var out []rune
+			for {
+				c := l.peek(0)
+				if c == 0 {
+					return nil, fmt.Errorf("%d:%d: unterminated string literal", line, col)
+				}
+				if c == '"' {
+					l.advance()
+					break
+				}
+				if c == '\\' {
+					l.advance()
+					esc := l.advance()
+					switch esc {
+					case 'n':
+						out = append(out, '\n')
+					case 't':
+						out = append(out, '\t')
+					case '"':
+						out = append(out, '"')
+					case '\\':
+						out = append(out, '\\')
+					default:
+						out = append(out, esc)
+					}
+					continue
+				}
+				out = append(out, l.advance())
+			}
+			tokens = append(tokens, Token{Type: TokString, Lit: string(out), Line: line, Col: col})
+			continue
+		}
+
+		if ch == '#' {
+			l.advance()
+			var hex []rune
+			for isHex(l.peek(0)) {
+				hex = append(hex, l.advance())
+			}
+			if len(hex) != 3 && len(hex) != 6 && len(hex) != 8 {
+				return nil, fmt.Errorf("%d:%d: invalid hex color #%s (use #RGB, #RRGGBB or #RRGGBBAA)", line, col, string(hex))
+			}
+			tokens = append(tokens, Token{Type: TokColor, Lit: "#" + string(hex), Line: line, Col: col})
+			continue
+		}
+
+		if ch >= '0' && ch <= '9' {
+			var num []rune
+			for l.peek(0) >= '0' && l.peek(0) <= '9' {
+				num = append(num, l.advance())
+			}
+			if l.peek(0) == '.' && l.peek(1) >= '0' && l.peek(1) <= '9' {
+				num = append(num, l.advance())
+				for l.peek(0) >= '0' && l.peek(0) <= '9' {
+					num = append(num, l.advance())
+				}
+			}
+			tokens = append(tokens, Token{Type: TokNumber, Lit: string(num), Line: line, Col: col})
+			continue
+		}
+
+		if isIdentStart(ch) {
+			var id []rune
+			for isIdentCont(l.peek(0)) {
+				id = append(id, l.advance())
+			}
+			s := string(id)
+			tt := TokIdent
+			if kw, ok := keywords[s]; ok {
+				tt = kw
+			}
+			tokens = append(tokens, Token{Type: tt, Lit: s, Line: line, Col: col})
+			continue
+		}
+
+		l.advance()
+		switch ch {
+		case '=':
+			if l.peek(0) == '=' {
+				l.advance()
+				tokens = append(tokens, Token{Type: TokEq, Lit: "==", Line: line, Col: col})
+			} else {
+				tokens = append(tokens, Token{Type: TokAssign, Lit: "=", Line: line, Col: col})
+			}
+		case '!':
+			if l.peek(0) == '=' {
+				l.advance()
+				tokens = append(tokens, Token{Type: TokNeq, Lit: "!=", Line: line, Col: col})
+			} else {
+				tokens = append(tokens, Token{Type: TokNot, Lit: "!", Line: line, Col: col})
+			}
+		case '<':
+			if l.peek(0) == '=' {
+				l.advance()
+				tokens = append(tokens, Token{Type: TokLte, Lit: "<=", Line: line, Col: col})
+			} else {
+				tokens = append(tokens, Token{Type: TokLt, Lit: "<", Line: line, Col: col})
+			}
+		case '>':
+			if l.peek(0) == '=' {
+				l.advance()
+				tokens = append(tokens, Token{Type: TokGte, Lit: ">=", Line: line, Col: col})
+			} else {
+				tokens = append(tokens, Token{Type: TokGt, Lit: ">", Line: line, Col: col})
+			}
+		case '&':
+			if l.peek(0) == '&' {
+				l.advance()
+				tokens = append(tokens, Token{Type: TokAnd, Lit: "&&", Line: line, Col: col})
+			} else {
+				return nil, fmt.Errorf("%d:%d: unexpected '&' (use '&&')", line, col)
+			}
+		case '|':
+			if l.peek(0) == '|' {
+				l.advance()
+				tokens = append(tokens, Token{Type: TokOr, Lit: "||", Line: line, Col: col})
+			} else {
+				return nil, fmt.Errorf("%d:%d: unexpected '|' (use '||')", line, col)
+			}
+		case '.':
+			if l.peek(0) == '.' {
+				l.advance()
+				tokens = append(tokens, Token{Type: TokDotDot, Lit: "..", Line: line, Col: col})
+			} else {
+				tokens = append(tokens, Token{Type: TokDot, Lit: ".", Line: line, Col: col})
+			}
+		case '+':
+			tokens = append(tokens, Token{Type: TokPlus, Lit: "+", Line: line, Col: col})
+		case '-':
+			tokens = append(tokens, Token{Type: TokMinus, Lit: "-", Line: line, Col: col})
+		case '*':
+			tokens = append(tokens, Token{Type: TokStar, Lit: "*", Line: line, Col: col})
+		case '/':
+			tokens = append(tokens, Token{Type: TokSlash, Lit: "/", Line: line, Col: col})
+		case '%':
+			tokens = append(tokens, Token{Type: TokMod, Lit: "%", Line: line, Col: col})
+		case ',':
+			tokens = append(tokens, Token{Type: TokComma, Lit: ",", Line: line, Col: col})
+		case ':':
+			tokens = append(tokens, Token{Type: TokColon, Lit: ":", Line: line, Col: col})
+		case ';':
+			tokens = append(tokens, Token{Type: TokSemi, Lit: ";", Line: line, Col: col})
+		case '(':
+			tokens = append(tokens, Token{Type: TokLParen, Lit: "(", Line: line, Col: col})
+		case ')':
+			tokens = append(tokens, Token{Type: TokRParen, Lit: ")", Line: line, Col: col})
+		case '{':
+			tokens = append(tokens, Token{Type: TokLBrace, Lit: "{", Line: line, Col: col})
+		case '}':
+			tokens = append(tokens, Token{Type: TokRBrace, Lit: "}", Line: line, Col: col})
+		case '[':
+			tokens = append(tokens, Token{Type: TokLBrack, Lit: "[", Line: line, Col: col})
+		case ']':
+			tokens = append(tokens, Token{Type: TokRBrack, Lit: "]", Line: line, Col: col})
+		default:
+			return nil, fmt.Errorf("%d:%d: unexpected character %q", line, col, ch)
+		}
+	}
+}
+</file>
+
+<file path="pkg/lang/ast.go">
+package lang
+
+// Program is a parsed .mac scene.
+type Program struct {
+	Stmts []Stmt
+}
+
+type Stmt interface{ stmtNode() }
+type Expr interface{ exprNode() }
+
+type Prop struct {
+	Name string
+	Val  Expr
+	Line int
+	Col  int
+}
+
+type SceneStmt struct {
+	Name  string
+	Props []Prop
+	Line  int
+	Col   int
+}
+
+type CameraStmt struct {
+	Props []Prop
+	Line  int
+	Col   int
+}
+
+type MatStmt struct {
+	Name  string
+	Props []Prop
+	Line  int
+	Col   int
+}
+
+// ObjStmt declares an object or a transform-only group. A group can contain
+// child objects; children inherit the group's transform at render/export time.
+type ObjStmt struct {
+	Name     Expr
+	MeshExpr Expr // nil for an empty container or group
+	IsGroup  bool
+	Body     []Stmt
+	Line     int
+	Col      int
+}
+
+type PropStmt struct{ Prop Prop }
+
+type LetStmt struct {
+	Name string
+	Val  Expr
+	Line int
+	Col  int
+}
+
+type AssignStmt struct {
+	Name string
+	Val  Expr
+	Line int
+	Col  int
+}
+
+type ImportStmt struct {
+	Path  string
+	Alias string // optional module namespace alias
+	Line  int
+	Col   int
+}
+
+type ComponentStmt struct {
+	Name          string
+	Params        []string
+	ParamDefaults []Expr
+	Body          []Stmt
+	Line          int
+	Col           int
+}
+
+type SlotStmt struct {
+	Name Expr
+	Body []Stmt
+	Line int
+	Col  int
+}
+
+type ReplaceStmt struct {
+	Target Expr
+	Val    Expr // nil for inline body replacement or clearing a slot
+	Body   []Stmt
+	Line   int
+	Col    int
+}
+
+type FnStmt struct {
+	Name          string
+	Params        []string
+	ParamDefaults []Expr
+	Body          []Stmt
+	Line          int
+	Col           int
+}
+
+type ReturnStmt struct {
+	Val  Expr
+	Line int
+	Col  int
+}
+
+type ForStmt struct {
+	Var      string
+	Iterable Expr
+	Body     []Stmt
+	Line     int
+	Col      int
+}
+
+type IfStmt struct {
+	Cond Expr
+	Then []Stmt
+	Else []Stmt
+	Line int
+	Col  int
+}
+
+type ExprStmt struct{ Expr Expr }
+
+type RigStmt struct {
+	Name Expr
+	Body []Stmt
+	Line int
+	Col  int
+}
+
+type BoneStmt struct {
+	Name Expr
+	Body []Stmt
+	Line int
+	Col  int
+}
+
+type AnimStmt struct {
+	Name Expr
+	Body []Stmt
+	Line int
+	Col  int
+}
+
+type KeyStmt struct {
+	Time Expr
+	Body []Stmt
+	Line int
+	Col  int
+}
+
+type PoseStmt struct {
+	Bone Expr
+	Body []Stmt
+	Line int
+	Col  int
+}
+
+type IKStmt struct {
+	Bone Expr
+	Body []Stmt
+	Line int
+	Col  int
+}
+
+func (SceneStmt) stmtNode()     {}
+func (CameraStmt) stmtNode()    {}
+func (MatStmt) stmtNode()       {}
+func (ObjStmt) stmtNode()       {}
+func (ImportStmt) stmtNode()    {}
+func (ComponentStmt) stmtNode() {}
+func (SlotStmt) stmtNode()      {}
+func (ReplaceStmt) stmtNode()   {}
+func (PropStmt) stmtNode()      {}
+func (LetStmt) stmtNode()       {}
+func (AssignStmt) stmtNode()    {}
+func (FnStmt) stmtNode()        {}
+func (ReturnStmt) stmtNode()    {}
+func (ForStmt) stmtNode()       {}
+func (IfStmt) stmtNode()        {}
+func (ExprStmt) stmtNode()      {}
+func (RigStmt) stmtNode()       {}
+func (BoneStmt) stmtNode()      {}
+func (AnimStmt) stmtNode()      {}
+func (KeyStmt) stmtNode()       {}
+func (PoseStmt) stmtNode()      {}
+func (IKStmt) stmtNode()        {}
+
+type NumberLit struct {
+	Val  float64
+	Line int
+	Col  int
+}
+
+type StringLit struct {
+	Val  string
+	Line int
+	Col  int
+}
+
+type BoolLit struct {
+	Val  bool
+	Line int
+	Col  int
+}
+
+type ColorLit struct {
+	RGBA [4]float32
+	Line int
+	Col  int
+}
+
+type ListLit struct {
+	Elems []Expr
+	Line  int
+	Col   int
+}
+
+type RangeExpr struct {
+	Start Expr
+	End   Expr
+	Line  int
+	Col   int
+}
+
+type IdentExpr struct {
+	Name string
+	Line int
+	Col  int
+}
+
+type UnaryExpr struct {
+	Op   string
+	Val  Expr
+	Line int
+	Col  int
+}
+
+type BinaryExpr struct {
+	Op    string
+	Left  Expr
+	Right Expr
+	Line  int
+	Col   int
+}
+
+type CallArg struct {
+	Name string // empty for positional arguments
+	Val  Expr
+	Line int
+	Col  int
+}
+
+type CallExpr struct {
+	Callee Expr
+	Args   []CallArg
+	Line   int
+	Col    int
+}
+
+type IndexExpr struct {
+	Target Expr
+	Index  Expr
+	Line   int
+	Col    int
+}
+
+type MemberExpr struct {
+	Target Expr
+	Field  string
+	Line   int
+	Col    int
+}
+
+func (NumberLit) exprNode()  {}
+func (StringLit) exprNode()  {}
+func (BoolLit) exprNode()    {}
+func (ColorLit) exprNode()   {}
+func (ListLit) exprNode()    {}
+func (RangeExpr) exprNode()  {}
+func (IdentExpr) exprNode()  {}
+func (UnaryExpr) exprNode()  {}
+func (BinaryExpr) exprNode() {}
+func (CallExpr) exprNode()   {}
+func (IndexExpr) exprNode()  {}
+func (MemberExpr) exprNode() {}
+</file>
+
+<file path="pkg/lang/parser.go">
+package lang
+
+import (
+	"fmt"
+	"strconv"
+)
+
+type Parser struct {
+	tokens []Token
+	pos    int
+}
+
+func NewParser(tokens []Token) *Parser {
+	return &Parser{tokens: tokens}
+}
+
+func (p *Parser) cur() Token {
+	if len(p.tokens) == 0 {
+		return Token{Type: TokEOF}
+	}
+	if p.pos >= len(p.tokens) {
+		return p.tokens[len(p.tokens)-1]
+	}
+	return p.tokens[p.pos]
+}
+
+func (p *Parser) peek(offset int) Token {
+	idx := p.pos + offset
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= len(p.tokens) {
+		return p.tokens[len(p.tokens)-1]
+	}
+	return p.tokens[idx]
+}
+
+func (p *Parser) advance() Token {
+	t := p.cur()
+	if p.pos < len(p.tokens)-1 {
+		p.pos++
+	}
+	return t
+}
+
+func (p *Parser) expect(tt TokenType, msg string) (Token, error) {
+	t := p.cur()
+	if t.Type != tt {
+		return Token{}, fmt.Errorf("%s: expected %s, got %q", t.Pos(), msg, t.Lit)
+	}
+	return p.advance(), nil
+}
+
+func (p *Parser) Parse() (*Program, error) {
+	prog := &Program{}
+	for p.cur().Type != TokEOF {
+		if p.cur().Type == TokSemi {
+			p.advance()
+			continue
+		}
+		st, err := p.parseStmt(false)
+		if err != nil {
+			return nil, err
+		}
+		prog.Stmts = append(prog.Stmts, st)
+	}
+	return prog, nil
+}
+
+func (p *Parser) parseBlock(inObj bool) ([]Stmt, error) {
+	if _, err := p.expect(TokLBrace, "'{'"); err != nil {
+		return nil, err
+	}
+	var stmts []Stmt
+	for p.cur().Type != TokRBrace && p.cur().Type != TokEOF {
+		if p.cur().Type == TokSemi || p.cur().Type == TokComma {
+			p.advance()
+			continue
+		}
+		st, err := p.parseStmt(inObj)
+		if err != nil {
+			return nil, err
+		}
+		stmts = append(stmts, st)
+	}
+	if _, err := p.expect(TokRBrace, "'}'"); err != nil {
+		return nil, err
+	}
+	return stmts, nil
+}
+
+func (p *Parser) parsePropBlock() ([]Prop, error) {
+	if _, err := p.expect(TokLBrace, "'{'"); err != nil {
+		return nil, err
+	}
+	var props []Prop
+	for p.cur().Type != TokRBrace && p.cur().Type != TokEOF {
+		if p.cur().Type == TokSemi || p.cur().Type == TokComma {
+			p.advance()
+			continue
+		}
+		id, err := p.expect(TokIdent, "property name")
+		if err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(TokColon, "':' after property name"); err != nil {
+			return nil, err
+		}
+		val, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		props = append(props, Prop{Name: id.Lit, Val: val, Line: id.Line, Col: id.Col})
+	}
+	if _, err := p.expect(TokRBrace, "'}'"); err != nil {
+		return nil, err
+	}
+	return props, nil
+}
+
+func (p *Parser) parseStmt(inObj bool) (Stmt, error) {
+	t := p.cur()
+	// Contextual property keys: inside a block, any name-like token followed
+	// by ':' is a property (e.g. `rig:`, `bone:`, `key:`), even when the same
+	// word is also a statement keyword.
+	if inObj && t.Type.IsNameLike() && p.peek(1).Type == TokColon {
+		id := p.advance()
+		p.advance()
+		val, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		return PropStmt{Prop: Prop{Name: id.Lit, Val: val, Line: id.Line, Col: id.Col}}, nil
+	}
+	switch t.Type {
+	case TokScene:
+		p.advance()
+		nameTok, err := p.expect(TokString, "scene name string")
+		if err != nil {
+			return nil, err
+		}
+		props, err := p.parsePropBlock()
+		if err != nil {
+			return nil, err
+		}
+		return SceneStmt{Name: nameTok.Lit, Props: props, Line: t.Line, Col: t.Col}, nil
+
+	case TokCamera:
+		p.advance()
+		props, err := p.parsePropBlock()
+		if err != nil {
+			return nil, err
+		}
+		return CameraStmt{Props: props, Line: t.Line, Col: t.Col}, nil
+
+	case TokMat:
+		p.advance()
+		nameTok, err := p.expect(TokIdent, "material name")
+		if err != nil {
+			return nil, err
+		}
+		props, err := p.parsePropBlock()
+		if err != nil {
+			return nil, err
+		}
+		return MatStmt{Name: nameTok.Lit, Props: props, Line: t.Line, Col: t.Col}, nil
+
+	case TokObj, TokChild, TokGroup:
+		isGroup := t.Type == TokGroup
+		p.advance()
+		nameExpr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		var meshExpr Expr
+		if !isGroup && p.cur().Type == TokAssign {
+			p.advance()
+			meshExpr, err = p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+		}
+		var body []Stmt
+		if p.cur().Type == TokLBrace {
+			body, err = p.parseBlock(true)
+			if err != nil {
+				return nil, err
+			}
+		} else if !isGroup && meshExpr == nil {
+			return nil, fmt.Errorf("%s:%d:%d: obj %q needs a mesh initializer or a body", t.Pos(), t.Line, t.Col, t.Lit)
+		}
+		return ObjStmt{Name: nameExpr, MeshExpr: meshExpr, IsGroup: isGroup, Body: body, Line: t.Line, Col: t.Col}, nil
+
+	case TokImport:
+		p.advance()
+		pathTok, err := p.expect(TokString, "import file path string")
+		if err != nil {
+			return nil, err
+		}
+		alias := ""
+		if p.cur().Type == TokIdent && p.cur().Lit == "as" {
+			p.advance()
+			aliasTok, err := p.expect(TokIdent, "module alias identifier")
+			if err != nil {
+				return nil, err
+			}
+			alias = aliasTok.Lit
+		}
+		return ImportStmt{Path: pathTok.Lit, Alias: alias, Line: t.Line, Col: t.Col}, nil
+
+	case TokComponent:
+		p.advance()
+		id, err := p.expect(TokIdent, "component name")
+		if err != nil {
+			return nil, err
+		}
+		params, defaults, err := p.parseParamList()
+		if err != nil {
+			return nil, err
+		}
+		body, err := p.parseBlock(true)
+		if err != nil {
+			return nil, err
+		}
+		return ComponentStmt{Name: id.Lit, Params: params, ParamDefaults: defaults, Body: body, Line: t.Line, Col: t.Col}, nil
+
+	case TokSlot:
+		p.advance()
+		nameExpr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		var body []Stmt
+		if p.cur().Type == TokLBrace {
+			body, err = p.parseBlock(true)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return SlotStmt{Name: nameExpr, Body: body, Line: t.Line, Col: t.Col}, nil
+
+	case TokReplace:
+		p.advance()
+		targetExpr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		var valExpr Expr
+		if p.cur().Type == TokAssign {
+			p.advance()
+			valExpr, err = p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+		}
+		var body []Stmt
+		if p.cur().Type == TokLBrace {
+			body, err = p.parseBlock(true)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return ReplaceStmt{Target: targetExpr, Val: valExpr, Body: body, Line: t.Line, Col: t.Col}, nil
+
+	case TokRig:
+		p.advance()
+		nameExpr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		body, err := p.parseBlock(true)
+		if err != nil {
+			return nil, err
+		}
+		return RigStmt{Name: nameExpr, Body: body, Line: t.Line, Col: t.Col}, nil
+
+	case TokBone:
+		p.advance()
+		nameExpr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		body, err := p.parseBlock(true)
+		if err != nil {
+			return nil, err
+		}
+		return BoneStmt{Name: nameExpr, Body: body, Line: t.Line, Col: t.Col}, nil
+
+	case TokAnim:
+		p.advance()
+		nameExpr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		body, err := p.parseBlock(true)
+		if err != nil {
+			return nil, err
+		}
+		return AnimStmt{Name: nameExpr, Body: body, Line: t.Line, Col: t.Col}, nil
+
+	case TokKey:
+		p.advance()
+		timeExpr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		body, err := p.parseBlock(true)
+		if err != nil {
+			return nil, err
+		}
+		return KeyStmt{Time: timeExpr, Body: body, Line: t.Line, Col: t.Col}, nil
+
+	case TokPose:
+		p.advance()
+		boneExpr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		body, err := p.parseBlock(true)
+		if err != nil {
+			return nil, err
+		}
+		return PoseStmt{Bone: boneExpr, Body: body, Line: t.Line, Col: t.Col}, nil
+
+	case TokIK:
+		p.advance()
+		boneExpr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		body, err := p.parseBlock(true)
+		if err != nil {
+			return nil, err
+		}
+		return IKStmt{Bone: boneExpr, Body: body, Line: t.Line, Col: t.Col}, nil
+
+	case TokLet:
+		p.advance()
+		id, err := p.expect(TokIdent, "variable name")
+		if err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(TokAssign, "'=' after variable name"); err != nil {
+			return nil, err
+		}
+		val, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		return LetStmt{Name: id.Lit, Val: val, Line: t.Line, Col: t.Col}, nil
+
+	case TokFn:
+		p.advance()
+		id, err := p.expect(TokIdent, "function name")
+		if err != nil {
+			return nil, err
+		}
+		params, defaults, err := p.parseParamList()
+		if err != nil {
+			return nil, err
+		}
+		body, err := p.parseBlock(inObj)
+		if err != nil {
+			return nil, err
+		}
+		return FnStmt{Name: id.Lit, Params: params, ParamDefaults: defaults, Body: body, Line: t.Line, Col: t.Col}, nil
+
+	case TokReturn:
+		p.advance()
+		var val Expr
+		if p.cur().Type != TokRBrace && p.cur().Type != TokSemi && p.cur().Type != TokEOF {
+			var err error
+			val, err = p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+		}
+		return ReturnStmt{Val: val, Line: t.Line, Col: t.Col}, nil
+
+	case TokFor:
+		p.advance()
+		varTok, err := p.expect(TokIdent, "loop variable")
+		if err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(TokIn, "'in'"); err != nil {
+			return nil, err
+		}
+		iter, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		body, err := p.parseBlock(inObj)
+		if err != nil {
+			return nil, err
+		}
+		return ForStmt{Var: varTok.Lit, Iterable: iter, Body: body, Line: t.Line, Col: t.Col}, nil
+
+	case TokIf:
+		p.advance()
+		cond, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		thenBody, err := p.parseBlock(inObj)
+		if err != nil {
+			return nil, err
+		}
+		var elseBody []Stmt
+		if p.cur().Type == TokElse {
+			p.advance()
+			if p.cur().Type == TokIf {
+				sub, err := p.parseStmt(inObj)
+				if err != nil {
+					return nil, err
+				}
+				elseBody = []Stmt{sub}
+			} else {
+				elseBody, err = p.parseBlock(inObj)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		return IfStmt{Cond: cond, Then: thenBody, Else: elseBody, Line: t.Line, Col: t.Col}, nil
+
+	default:
+		if inObj && t.Type.IsNameLike() && p.peek(1).Type == TokColon {
+			id := p.advance()
+			p.advance()
+			val, err := p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+			return PropStmt{Prop: Prop{Name: id.Lit, Val: val, Line: id.Line, Col: id.Col}}, nil
+		}
+		if t.Type == TokIdent && p.peek(1).Type == TokAssign {
+			id := p.advance()
+			p.advance()
+			val, err := p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+			return AssignStmt{Name: id.Lit, Val: val, Line: id.Line, Col: id.Col}, nil
+		}
+	}
+
+	expr, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	return ExprStmt{Expr: expr}, nil
+}
+
+func (p *Parser) parseParamList() ([]string, []Expr, error) {
+	if _, err := p.expect(TokLParen, "'('"); err != nil {
+		return nil, nil, err
+	}
+	var params []string
+	var defaults []Expr
+	for p.cur().Type != TokRParen && p.cur().Type != TokEOF {
+		paramTok, err := p.expect(TokIdent, "parameter name")
+		if err != nil {
+			return nil, nil, err
+		}
+		var def Expr
+		if p.cur().Type == TokAssign {
+			p.advance()
+			def, err = p.parseExpr()
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+		params = append(params, paramTok.Lit)
+		defaults = append(defaults, def)
+		if p.cur().Type == TokComma {
+			p.advance()
+		} else {
+			break
+		}
+	}
+	if _, err := p.expect(TokRParen, "')'"); err != nil {
+		return nil, nil, err
+	}
+	return params, defaults, nil
+}
+
+func (p *Parser) parseExpr() (Expr, error) { return p.parseRange() }
+
+func (p *Parser) parseRange() (Expr, error) {
+	left, err := p.parseOr()
+	if err != nil {
+		return nil, err
+	}
+	if p.cur().Type == TokDotDot {
+		tok := p.advance()
+		right, err := p.parseOr()
+		if err != nil {
+			return nil, err
+		}
+		return RangeExpr{Start: left, End: right, Line: tok.Line, Col: tok.Col}, nil
+	}
+	return left, nil
+}
+
+func (p *Parser) parseOr() (Expr, error) {
+	left, err := p.parseAnd()
+	if err != nil {
+		return nil, err
+	}
+	for p.cur().Type == TokOr {
+		tok := p.advance()
+		right, err := p.parseAnd()
+		if err != nil {
+			return nil, err
+		}
+		left = BinaryExpr{Op: tok.Lit, Left: left, Right: right, Line: tok.Line, Col: tok.Col}
+	}
+	return left, nil
+}
+
+func (p *Parser) parseAnd() (Expr, error) {
+	left, err := p.parseEquality()
+	if err != nil {
+		return nil, err
+	}
+	for p.cur().Type == TokAnd {
+		tok := p.advance()
+		right, err := p.parseEquality()
+		if err != nil {
+			return nil, err
+		}
+		left = BinaryExpr{Op: tok.Lit, Left: left, Right: right, Line: tok.Line, Col: tok.Col}
+	}
+	return left, nil
+}
+
+func (p *Parser) parseEquality() (Expr, error) {
+	left, err := p.parseComparison()
+	if err != nil {
+		return nil, err
+	}
+	for p.cur().Type == TokEq || p.cur().Type == TokNeq {
+		tok := p.advance()
+		right, err := p.parseComparison()
+		if err != nil {
+			return nil, err
+		}
+		left = BinaryExpr{Op: tok.Lit, Left: left, Right: right, Line: tok.Line, Col: tok.Col}
+	}
+	return left, nil
+}
+
+func (p *Parser) parseComparison() (Expr, error) {
+	left, err := p.parseAdd()
+	if err != nil {
+		return nil, err
+	}
+	for p.cur().Type == TokLt || p.cur().Type == TokLte || p.cur().Type == TokGt || p.cur().Type == TokGte {
+		tok := p.advance()
+		right, err := p.parseAdd()
+		if err != nil {
+			return nil, err
+		}
+		left = BinaryExpr{Op: tok.Lit, Left: left, Right: right, Line: tok.Line, Col: tok.Col}
+	}
+	return left, nil
+}
+
+func (p *Parser) parseAdd() (Expr, error) {
+	left, err := p.parseMul()
+	if err != nil {
+		return nil, err
+	}
+	for p.cur().Type == TokPlus || p.cur().Type == TokMinus {
+		tok := p.advance()
+		right, err := p.parseMul()
+		if err != nil {
+			return nil, err
+		}
+		left = BinaryExpr{Op: tok.Lit, Left: left, Right: right, Line: tok.Line, Col: tok.Col}
+	}
+	return left, nil
+}
+
+func (p *Parser) parseMul() (Expr, error) {
+	left, err := p.parseUnary()
+	if err != nil {
+		return nil, err
+	}
+	for p.cur().Type == TokStar || p.cur().Type == TokSlash || p.cur().Type == TokMod {
+		tok := p.advance()
+		right, err := p.parseUnary()
+		if err != nil {
+			return nil, err
+		}
+		left = BinaryExpr{Op: tok.Lit, Left: left, Right: right, Line: tok.Line, Col: tok.Col}
+	}
+	return left, nil
+}
+
+func (p *Parser) parseUnary() (Expr, error) {
+	if p.cur().Type == TokMinus || p.cur().Type == TokNot {
+		tok := p.advance()
+		val, err := p.parseUnary()
+		if err != nil {
+			return nil, err
+		}
+		return UnaryExpr{Op: tok.Lit, Val: val, Line: tok.Line, Col: tok.Col}, nil
+	}
+	return p.parsePostfix()
+}
+
+func (p *Parser) parsePostfix() (Expr, error) {
+	expr, err := p.parsePrimary()
+	if err != nil {
+		return nil, err
+	}
+	for {
+		switch p.cur().Type {
+		case TokLParen:
+			tok := p.advance()
+			args, err := p.parseCallArgs()
+			if err != nil {
+				return nil, err
+			}
+			expr = CallExpr{Callee: expr, Args: args, Line: tok.Line, Col: tok.Col}
+		case TokLBrack:
+			tok := p.advance()
+			idx, err := p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+			if _, err := p.expect(TokRBrack, "']'"); err != nil {
+				return nil, err
+			}
+			expr = IndexExpr{Target: expr, Index: idx, Line: tok.Line, Col: tok.Col}
+		case TokDot:
+			tok := p.advance()
+			id, err := p.expect(TokIdent, "field name after '.'")
+			if err != nil {
+				return nil, err
+			}
+			expr = MemberExpr{Target: expr, Field: id.Lit, Line: tok.Line, Col: tok.Col}
+		default:
+			return expr, nil
+		}
+	}
+}
+
+func (p *Parser) parseCallArgs() ([]CallArg, error) {
+	var args []CallArg
+	for p.cur().Type != TokRParen && p.cur().Type != TokEOF {
+		t := p.cur()
+		name := ""
+		if t.Type.IsNameLike() && p.peek(1).Type == TokColon {
+			name = t.Lit
+			p.advance()
+			p.advance()
+		}
+		val, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, CallArg{Name: name, Val: val, Line: t.Line, Col: t.Col})
+		if p.cur().Type == TokComma {
+			p.advance()
+		} else {
+			break
+		}
+	}
+	if _, err := p.expect(TokRParen, "')'"); err != nil {
+		return nil, err
+	}
+	return args, nil
+}
+
+func (p *Parser) parsePrimary() (Expr, error) {
+	t := p.cur()
+	switch t.Type {
+	case TokNumber:
+		p.advance()
+		v, err := strconv.ParseFloat(t.Lit, 64)
+		if err != nil {
+			return nil, fmt.Errorf("%s: invalid number %q", t.Pos(), t.Lit)
+		}
+		return NumberLit{Val: v, Line: t.Line, Col: t.Col}, nil
+
+	case TokString:
+		p.advance()
+		return StringLit{Val: t.Lit, Line: t.Line, Col: t.Col}, nil
+
+	case TokTrue:
+		p.advance()
+		return BoolLit{Val: true, Line: t.Line, Col: t.Col}, nil
+
+	case TokFalse:
+		p.advance()
+		return BoolLit{Val: false, Line: t.Line, Col: t.Col}, nil
+
+	case TokColor:
+		p.advance()
+		rgba, err := parseHexColor(t.Lit)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %v", t.Pos(), err)
+		}
+		return ColorLit{RGBA: rgba, Line: t.Line, Col: t.Col}, nil
+
+	case TokIdent:
+		p.advance()
+		return IdentExpr{Name: t.Lit, Line: t.Line, Col: t.Col}, nil
+
+	case TokLParen:
+		p.advance()
+		e, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := p.expect(TokRParen, "')'"); err != nil {
+			return nil, err
+		}
+		return e, nil
+
+	case TokLBrack:
+		p.advance()
+		var elems []Expr
+		for p.cur().Type != TokRBrack && p.cur().Type != TokEOF {
+			e, err := p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+			elems = append(elems, e)
+			if p.cur().Type == TokComma {
+				p.advance()
+			} else {
+				break
+			}
+		}
+		if _, err := p.expect(TokRBrack, "']'"); err != nil {
+			return nil, err
+		}
+		return ListLit{Elems: elems, Line: t.Line, Col: t.Col}, nil
+
+	default:
+		return nil, fmt.Errorf("%s: unexpected token %q", t.Pos(), t.Lit)
+	}
+}
+
+func parseHexColor(s string) ([4]float32, error) {
+	h := s[1:]
+	hexVal := func(b byte) float32 {
+		switch {
+		case b >= '0' && b <= '9':
+			return float32(b - '0')
+		case b >= 'a' && b <= 'f':
+			return float32(b-'a') + 10
+		default:
+			return float32(b-'A') + 10
+		}
+	}
+	byte2 := func(hi, lo byte) float32 {
+		return (hexVal(hi)*16 + hexVal(lo)) / 255.0
+	}
+	switch len(h) {
+	case 3:
+		return [4]float32{
+			(hexVal(h[0]) * 17) / 255.0,
+			(hexVal(h[1]) * 17) / 255.0,
+			(hexVal(h[2]) * 17) / 255.0,
+			1.0,
+		}, nil
+	case 6:
+		return [4]float32{byte2(h[0], h[1]), byte2(h[2], h[3]), byte2(h[4], h[5]), 1.0}, nil
+	case 8:
+		return [4]float32{byte2(h[0], h[1]), byte2(h[2], h[3]), byte2(h[4], h[5]), byte2(h[6], h[7])}, nil
+	default:
+		return [4]float32{}, fmt.Errorf("invalid hex color %q", s)
+	}
+}
+</file>
+
+<file path="pkg/lang/eval.go">
+package lang
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"sort"
+
+	"macaron/pkg/mesh"
+
+	rl "github.com/gen2brain/raylib-go/raylib"
+)
+
+type Evaluator struct {
+	baseDir    string
+	sourceFile string
+	res        *SceneResult
+	nextID     *int
+	global     *env
+	curObjIdx  int
+	parentID   int
+	callDepth  int
+
+	rigByName  map[string]int
+	curRigIdx  int
+	curBoneIdx int
+	curAnimIdx int
+	curKeyIdx  int
+	curPose    *mesh.BoneKeyframe
+	curIK      *mesh.IKTarget
+
+	boneHeadSet bool
+	boneTailSet bool
+	boneLenHint float32
+
+	pendingSkin []skinOpRequest
+
+	// Multi-file import & composition tracking.
+	deps        map[string]bool
+	importStack map[string]bool
+	moduleCache map[string]*ModuleData
+	slotNames   map[int]string
+}
+
+func newBuiltinEnv() *env {
+	g := newEnv(nil)
+	g.vars["PI"] = Value{Kind: valNum, Num: math.Pi}
+	g.vars["TAU"] = Value{Kind: valNum, Num: math.Pi * 2}
+	g.vars["X"] = Value{Kind: valNum, Num: 0}
+	g.vars["Y"] = Value{Kind: valNum, Num: 1}
+	g.vars["Z"] = Value{Kind: valNum, Num: 2}
+	return g
+}
+
+// Compile lexes, parses, and evaluates a .mac script into a SceneResult.
+func Compile(src string) (*SceneResult, error) {
+	return CompileWithDir(src, "")
+}
+
+// CompileWithDir lexes, parses, and evaluates a .mac script with a base directory for relative imports/assets.
+func CompileWithDir(src, baseDir string) (*SceneResult, error) {
+	tokens, err := NewLexer(src).Tokenize()
+	if err != nil {
+		return nil, err
+	}
+	prog, err := NewParser(tokens).Parse()
+	if err != nil {
+		return nil, err
+	}
+	return evalWithSource(prog, baseDir, "")
+}
+
+// CompileFile reads, parses, and evaluates a .mac file, tracking its absolute path for cycle detection and hot reload.
+func CompileFile(path string) (*SceneResult, error) {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		absPath = path
+	}
+	data, err := os.ReadFile(absPath)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	tokens, err := NewLexer(string(data)).Tokenize()
+	if err != nil {
+		return nil, err
+	}
+	prog, err := NewParser(tokens).Parse()
+	if err != nil {
+		return nil, err
+	}
+	return evalWithSource(prog, filepath.Dir(absPath), absPath)
+}
+
+func Eval(prog *Program) (*SceneResult, error) {
+	return EvalWithDir(prog, "")
+}
+
+func EvalWithDir(prog *Program, baseDir string) (*SceneResult, error) {
+	return evalWithSource(prog, baseDir, "")
+}
+
+func evalWithSource(prog *Program, baseDir, sourceFile string) (*SceneResult, error) {
+	g := newBuiltinEnv()
+	nextID := 0
+	importStack := make(map[string]bool)
+	if sourceFile != "" {
+		importStack[sourceFile] = true
+	}
+
+	ev := &Evaluator{
+		baseDir:    baseDir,
+		sourceFile: sourceFile,
+		res: &SceneResult{
+			SceneName: "Untitled",
+			ShowGrid:  true,
+			Materials: make(map[string]mesh.Material),
+		},
+		nextID:      &nextID,
+		global:      g,
+		curObjIdx:   -1,
+		rigByName:   make(map[string]int),
+		curRigIdx:   -1,
+		curBoneIdx:  -1,
+		curAnimIdx:  -1,
+		curKeyIdx:   -1,
+		deps:        make(map[string]bool),
+		importStack: importStack,
+		moduleCache: make(map[string]*ModuleData),
+		slotNames:   make(map[int]string),
+	}
+	for _, st := range prog.Stmts {
+		if _, err := ev.execStmt(st, g); err != nil {
+			return nil, err
+		}
+	}
+	if len(ev.deps) > 0 {
+		deps := make([]string, 0, len(ev.deps))
+		for p := range ev.deps {
+			if p != sourceFile {
+				deps = append(deps, p)
+			}
+		}
+		sort.Strings(deps)
+		ev.res.Dependencies = deps
+	}
+	return ev.res, nil
+}
+
+func (ev *Evaluator) execBlock(stmts []Stmt, scope *env) (*returnSignal, error) {
+	for _, st := range stmts {
+		sig, err := ev.execStmt(st, scope)
+		if err != nil {
+			return nil, err
+		}
+		if sig != nil {
+			return sig, nil
+		}
+	}
+	return nil, nil
+}
+
+func (ev *Evaluator) execStmt(st Stmt, scope *env) (*returnSignal, error) {
+	switch s := st.(type) {
+	case SceneStmt:
+		ev.res.SceneName = s.Name
+		for _, pr := range s.Props {
+			v, err := ev.evalExpr(pr.Val, scope)
+			if err != nil {
+				return nil, err
+			}
+			switch pr.Name {
+			case "grid":
+				if v.Kind != valBool {
+					return nil, fmt.Errorf("%d:%d: scene.grid must be true or false", pr.Line, pr.Col)
+				}
+				ev.res.ShowGrid = v.Bool
+				ev.res.HasGridSet = true
+			case "bg", "background":
+				col, ok := v.asColor()
+				if !ok {
+					return nil, fmt.Errorf("%d:%d: scene.%s must be a color", pr.Line, pr.Col, pr.Name)
+				}
+				ev.res.BgColor = col
+				ev.res.HasBgColor = true
+			default:
+				return nil, fmt.Errorf("%d:%d: unknown scene property %q", pr.Line, pr.Col, pr.Name)
+			}
+		}
+
+	case CameraStmt:
+		ev.res.HasCamera = true
+		ev.res.CamPos = rl.Vector3{X: 6, Y: 4, Z: 6}
+		ev.res.CamTarget = rl.Vector3{X: 0, Y: 1, Z: 0}
+		ev.res.CamFOV = 45
+		for _, pr := range s.Props {
+			v, err := ev.evalExpr(pr.Val, scope)
+			if err != nil {
+				return nil, err
+			}
+			switch pr.Name {
+			case "pos", "at":
+				vec, ok := v.asVec3()
+				if !ok {
+					return nil, fmt.Errorf("%d:%d: camera.%s must be [x, y, z]", pr.Line, pr.Col, pr.Name)
+				}
+				ev.res.CamPos = vec
+			case "target", "look_at":
+				vec, ok := v.asVec3()
+				if !ok {
+					return nil, fmt.Errorf("%d:%d: camera.%s must be [x, y, z]", pr.Line, pr.Col, pr.Name)
+				}
+				ev.res.CamTarget = vec
+			case "fov":
+				if v.Kind != valNum {
+					return nil, fmt.Errorf("%d:%d: camera.fov must be a number", pr.Line, pr.Col)
+				}
+				ev.res.CamFOV = float32(v.Num)
+			default:
+				return nil, fmt.Errorf("%d:%d: unknown camera property %q", pr.Line, pr.Col, pr.Name)
+			}
+		}
+
+	case MatStmt:
+		mat := mesh.Material{
+			Color:     [4]float32{0.82, 0.82, 0.84, 1.0},
+			Roughness: 0.4,
+			Metallic:  0.1,
+			Opacity:   1.0,
+		}
+		for _, pr := range s.Props {
+			v, err := ev.evalExpr(pr.Val, scope)
+			if err != nil {
+				return nil, err
+			}
+			switch pr.Name {
+			case "color":
+				col, ok := v.asColor()
+				if !ok {
+					return nil, fmt.Errorf("%d:%d: mat.color must be a hex color or [r, g, b(, a)]", pr.Line, pr.Col)
+				}
+				mat.Color = col
+			case "roughness":
+				if v.Kind != valNum {
+					return nil, fmt.Errorf("%d:%d: mat.roughness must be a number", pr.Line, pr.Col)
+				}
+				mat.Roughness = float32(v.Num)
+			case "metallic":
+				if v.Kind != valNum {
+					return nil, fmt.Errorf("%d:%d: mat.metallic must be a number", pr.Line, pr.Col)
+				}
+				mat.Metallic = float32(v.Num)
+			case "opacity":
+				if v.Kind != valNum {
+					return nil, fmt.Errorf("%d:%d: mat.opacity must be a number", pr.Line, pr.Col)
+				}
+				mat.Opacity = float32(v.Num)
+			case "double_sided":
+				if v.Kind != valBool {
+					return nil, fmt.Errorf("%d:%d: mat.double_sided must be true or false", pr.Line, pr.Col)
+				}
+				mat.DoubleSided = v.Bool
+			case "texture":
+				if v.Kind != valStr {
+					return nil, fmt.Errorf("%d:%d: mat.texture must be a path string", pr.Line, pr.Col)
+				}
+				mat.TexturePath = v.Str
+			default:
+				return nil, fmt.Errorf("%d:%d: unknown material property %q", pr.Line, pr.Col, pr.Name)
+			}
+		}
+		ev.res.Materials[s.Name] = mat
+		scope.vars[s.Name] = Value{Kind: valMat, Mat: mat}
+
+	case ImportStmt:
+		if err := ev.execImport(s, scope); err != nil {
+			return nil, err
+		}
+
+	case ComponentStmt:
+		compCopy := s
+		scope.vars[s.Name] = Value{Kind: valComponent, Comp: &compCopy, Env: scope}
+
+	case SlotStmt:
+		return ev.execSlot(s, scope)
+
+	case ReplaceStmt:
+		return ev.execReplace(s, scope)
+
+	case RigStmt:
+		nv, err := ev.evalExpr(s.Name, scope)
+		if err != nil {
+			return nil, err
+		}
+		name := nv.Stringify()
+		ev.res.Rigs = append(ev.res.Rigs, mesh.Skeleton{Name: name})
+		rigIdx := len(ev.res.Rigs) - 1
+		ev.rigByName[name] = rigIdx
+		rigVal := Value{Kind: valRig, RigName: name}
+		scope.vars[name] = rigVal
+		// Rigs declared inside loops/functions remain addressable by name.
+		if ev.global != nil {
+			ev.global.vars[name] = rigVal
+		}
+
+		prevRig := ev.curRigIdx
+		ev.curRigIdx = rigIdx
+		sig, err := ev.execBlock(s.Body, newEnv(scope))
+		ev.curRigIdx = prevRig
+		if err != nil {
+			return nil, err
+		}
+		ev.res.Rigs[rigIdx].ComputeBindPose()
+		if sig != nil {
+			return sig, nil
+		}
+
+	case BoneStmt:
+		if ev.curRigIdx < 0 {
+			return nil, fmt.Errorf("%d:%d: bone is only valid inside rig", s.Line, s.Col)
+		}
+		nv, err := ev.evalExpr(s.Name, scope)
+		if err != nil {
+			return nil, err
+		}
+		skel := &ev.res.Rigs[ev.curRigIdx]
+		boneIdx := skel.AddBone(mesh.Bone{
+			Name:   nv.Stringify(),
+			Parent: -1,
+			Deform: true,
+			Weight: 1.0,
+		})
+
+		prevBone := ev.curBoneIdx
+		prevHeadSet, prevTailSet, prevLenHint := ev.boneHeadSet, ev.boneTailSet, ev.boneLenHint
+		ev.curBoneIdx = boneIdx
+		ev.boneHeadSet = false
+		ev.boneTailSet = false
+		ev.boneLenHint = 0
+		sig, err := ev.execBlock(s.Body, newEnv(scope))
+		headSet, tailSet, lenHint := ev.boneHeadSet, ev.boneTailSet, ev.boneLenHint
+		ev.curBoneIdx = prevBone
+		ev.boneHeadSet, ev.boneTailSet, ev.boneLenHint = prevHeadSet, prevTailSet, prevLenHint
+		if err != nil {
+			return nil, err
+		}
+
+		bp := &skel.Bones[boneIdx]
+		if !headSet && bp.Parent >= 0 && bp.Parent < len(skel.Bones) {
+			bp.Head = skel.Bones[bp.Parent].Tail
+		}
+		if !tailSet {
+			length := lenHint
+			if length <= 0 {
+				length = 0.3
+			}
+			bp.Tail = rl.Vector3Add(bp.Head, rl.Vector3{Y: length})
+		}
+		if sig != nil {
+			return sig, nil
+		}
+
+	case AnimStmt:
+		nv, err := ev.evalExpr(s.Name, scope)
+		if err != nil {
+			return nil, err
+		}
+		ev.res.Anims = append(ev.res.Anims, mesh.AnimationClip{
+			Name: nv.Stringify(),
+			FPS:  30,
+			Loop: true,
+		})
+		animIdx := len(ev.res.Anims) - 1
+		prevAnim := ev.curAnimIdx
+		ev.curAnimIdx = animIdx
+		sig, err := ev.execBlock(s.Body, newEnv(scope))
+		ev.curAnimIdx = prevAnim
+		if err != nil {
+			return nil, err
+		}
+
+		c := &ev.res.Anims[animIdx]
+		sort.SliceStable(c.Keyframes, func(i, j int) bool {
+			return c.Keyframes[i].Time < c.Keyframes[j].Time
+		})
+		if c.Duration <= 0 && len(c.Keyframes) > 0 {
+			c.Duration = c.Keyframes[len(c.Keyframes)-1].Time
+		}
+		// Bake any IK targets in each keyframe into FK bone rotations.
+		if ri, ok := ev.rigByName[c.RigName]; ok {
+			skel := &ev.res.Rigs[ri]
+			for ki := range c.Keyframes {
+				kf := &c.Keyframes[ki]
+				if len(kf.IKs) == 0 {
+					continue
+				}
+				pose := mesh.EvaluatePose(skel, c, kf.Time)
+				for _, ik := range kf.IKs {
+					solved := mesh.SolveIK(skel, pose, ik)
+					for _, sb := range solved {
+						merged := false
+						for bi := range kf.Bones {
+							if kf.Bones[bi].BoneName == sb.BoneName {
+								kf.Bones[bi].HasRot = true
+								kf.Bones[bi].RotOffset = sb.RotOffset
+								merged = true
+								break
+							}
+						}
+						if !merged {
+							kf.Bones = append(kf.Bones, sb)
+						}
+					}
+				}
+			}
+		}
+		if sig != nil {
+			return sig, nil
+		}
+
+	case KeyStmt:
+		if ev.curAnimIdx < 0 {
+			return nil, fmt.Errorf("%d:%d: key is only valid inside anim", s.Line, s.Col)
+		}
+		tv, err := ev.evalExpr(s.Time, scope)
+		if err != nil {
+			return nil, err
+		}
+		if tv.Kind != valNum {
+			return nil, fmt.Errorf("%d:%d: key time must be a number", s.Line, s.Col)
+		}
+		c := &ev.res.Anims[ev.curAnimIdx]
+		c.Keyframes = append(c.Keyframes, mesh.AnimKeyframe{Time: float32(tv.Num), Ease: "linear"})
+		keyIdx := len(c.Keyframes) - 1
+		prevKey := ev.curKeyIdx
+		ev.curKeyIdx = keyIdx
+		sig, err := ev.execBlock(s.Body, newEnv(scope))
+		ev.curKeyIdx = prevKey
+		if err != nil {
+			return nil, err
+		}
+		if sig != nil {
+			return sig, nil
+		}
+
+	case PoseStmt:
+		if ev.curAnimIdx < 0 || ev.curKeyIdx < 0 {
+			return nil, fmt.Errorf("%d:%d: pose is only valid inside a key", s.Line, s.Col)
+		}
+		nv, err := ev.evalExpr(s.Bone, scope)
+		if err != nil {
+			return nil, err
+		}
+		bk := &mesh.BoneKeyframe{BoneName: nv.Stringify()}
+		prevPose := ev.curPose
+		ev.curPose = bk
+		sig, err := ev.execBlock(s.Body, newEnv(scope))
+		ev.curPose = prevPose
+		if err != nil {
+			return nil, err
+		}
+		kf := &ev.res.Anims[ev.curAnimIdx].Keyframes[ev.curKeyIdx]
+		kf.Bones = append(kf.Bones, *bk)
+		if sig != nil {
+			return sig, nil
+		}
+
+	case IKStmt:
+		if ev.curAnimIdx < 0 || ev.curKeyIdx < 0 {
+			return nil, fmt.Errorf("%d:%d: ik is only valid inside a key", s.Line, s.Col)
+		}
+		nv, err := ev.evalExpr(s.Bone, scope)
+		if err != nil {
+			return nil, err
+		}
+		ik := &mesh.IKTarget{BoneName: nv.Stringify(), ChainLen: 2}
+		prevIK := ev.curIK
+		ev.curIK = ik
+		sig, err := ev.execBlock(s.Body, newEnv(scope))
+		ev.curIK = prevIK
+		if err != nil {
+			return nil, err
+		}
+		kf := &ev.res.Anims[ev.curAnimIdx].Keyframes[ev.curKeyIdx]
+		kf.IKs = append(kf.IKs, *ik)
+		if sig != nil {
+			return sig, nil
+		}
+
+	case ObjStmt:
+		nv, err := ev.evalExpr(s.Name, scope)
+		if err != nil {
+			return nil, err
+		}
+		name := nv.Stringify()
+		var data mesh.Data
+		var prefab *PrefabData
+		if s.MeshExpr != nil {
+			mv, err := ev.evalExpr(s.MeshExpr, scope)
+			if err != nil {
+				return nil, err
+			}
+			switch mv.Kind {
+			case valMesh:
+				data = cloneMeshData(mv.Mesh)
+			case valPrefab:
+				prefab = mv.Prefab
+			case valModule:
+				if mv.Module != nil {
+					prefab = &mv.Module.Prefab
+				}
+			default:
+				return nil, fmt.Errorf("%d:%d: obj %q initializer must produce a mesh, component instance, or module", s.Line, s.Col, name)
+			}
+		}
+		obj := mesh.Object{
+			ID:         ev.allocID(),
+			Name:       name,
+			ParentID:   ev.parentID,
+			Scale:      rl.Vector3{X: 1, Y: 1, Z: 1},
+			Visible:    true,
+			Selectable: true,
+			Mesh:       data,
+			Material: mesh.Material{
+				Color:     [4]float32{0.82, 0.82, 0.84, 1.0},
+				Roughness: 0.4,
+				Metallic:  0.1,
+				Opacity:   1.0,
+			},
+			IsDirty: true,
+		}
+		ev.res.Objects = append(ev.res.Objects, obj)
+		objIdx := len(ev.res.Objects) - 1
+		if prefab != nil {
+			ev.instantiatePrefab(prefab, obj.ID)
+		}
+
+		prevObjIdx := ev.curObjIdx
+		prevParent := ev.parentID
+		prevPending := ev.pendingSkin
+		ev.curObjIdx = objIdx
+		ev.parentID = obj.ID
+		ev.pendingSkin = nil
+		objScope := newEnv(scope)
+		sig, err := ev.execBlock(s.Body, objScope)
+
+		// Re-resolve index in case a replace statement compacted descendants.
+		if err == nil {
+			if idx := ev.findObjIdx(obj.ID); idx >= 0 {
+				err = ev.finalizeObject(&ev.res.Objects[idx], s.Line, s.Col)
+			}
+		}
+
+		ev.curObjIdx = prevObjIdx
+		ev.parentID = prevParent
+		ev.pendingSkin = prevPending
+		if err != nil {
+			return nil, err
+		}
+		if sig != nil {
+			return sig, nil
+		}
+
+	case PropStmt:
+		v, err := ev.evalExpr(s.Prop.Val, scope)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case ev.curPose != nil:
+			if err := ev.applyPoseProp(ev.curPose, s.Prop.Name, v, s.Prop.Line, s.Prop.Col); err != nil {
+				return nil, err
+			}
+		case ev.curIK != nil:
+			if err := ev.applyIKProp(ev.curIK, s.Prop.Name, v, s.Prop.Line, s.Prop.Col); err != nil {
+				return nil, err
+			}
+		case ev.curBoneIdx >= 0:
+			if err := ev.applyBoneProp(ev.curBoneIdx, s.Prop.Name, v, s.Prop.Line, s.Prop.Col); err != nil {
+				return nil, err
+			}
+		case ev.curKeyIdx >= 0 && ev.curAnimIdx >= 0:
+			if err := ev.applyKeyProp(&ev.res.Anims[ev.curAnimIdx].Keyframes[ev.curKeyIdx], s.Prop.Name, v, s.Prop.Line, s.Prop.Col); err != nil {
+				return nil, err
+			}
+		case ev.curAnimIdx >= 0:
+			if err := ev.applyAnimProp(&ev.res.Anims[ev.curAnimIdx], s.Prop.Name, v, s.Prop.Line, s.Prop.Col); err != nil {
+				return nil, err
+			}
+		case ev.curObjIdx >= 0 && ev.curObjIdx < len(ev.res.Objects):
+			if err := ev.applyObjProp(&ev.res.Objects[ev.curObjIdx], s.Prop.Name, v, s.Prop.Line, s.Prop.Col); err != nil {
+				return nil, err
+			}
+		default:
+			return nil, fmt.Errorf("%d:%d: property %q is only valid inside obj, group, slot, rig, anim, key, pose or ik", s.Prop.Line, s.Prop.Col, s.Prop.Name)
+		}
+
+	case LetStmt:
+		v, err := ev.evalExpr(s.Val, scope)
+		if err != nil {
+			return nil, err
+		}
+		scope.vars[s.Name] = v
+
+	case AssignStmt:
+		v, err := ev.evalExpr(s.Val, scope)
+		if err != nil {
+			return nil, err
+		}
+		if !scope.set(s.Name, v) {
+			return nil, fmt.Errorf("%d:%d: undefined variable %q", s.Line, s.Col, s.Name)
+		}
+
+	case FnStmt:
+		fnCopy := s
+		scope.vars[s.Name] = Value{Kind: valFn, Fn: &fnCopy, Env: scope}
+
+	case ReturnStmt:
+		var v Value
+		if s.Val != nil {
+			var err error
+			v, err = ev.evalExpr(s.Val, scope)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return &returnSignal{val: v}, nil
+
+	case ForStmt:
+		if r, ok := s.Iterable.(RangeExpr); ok {
+			sv, err := ev.evalExpr(r.Start, scope)
+			if err != nil {
+				return nil, err
+			}
+			evVal, err := ev.evalExpr(r.End, scope)
+			if err != nil {
+				return nil, err
+			}
+			if sv.Kind != valNum || evVal.Kind != valNum {
+				return nil, fmt.Errorf("%d:%d: range bounds must be numbers", s.Line, s.Col)
+			}
+			startI, endI := int(sv.Num), int(evVal.Num)
+			if endI < startI {
+				endI = startI
+			}
+			for i := startI; i < endI; i++ {
+				loopScope := newEnv(scope)
+				loopScope.vars[s.Var] = Value{Kind: valNum, Num: float64(i)}
+				sig, err := ev.execBlock(s.Body, loopScope)
+				if err != nil {
+					return nil, err
+				}
+				if sig != nil {
+					return sig, nil
+				}
+			}
+		} else {
+			lv, err := ev.evalExpr(s.Iterable, scope)
+			if err != nil {
+				return nil, err
+			}
+			if lv.Kind != valList {
+				return nil, fmt.Errorf("%d:%d: for loop requires a range (0..N) or a list", s.Line, s.Col)
+			}
+			for _, item := range lv.List {
+				loopScope := newEnv(scope)
+				loopScope.vars[s.Var] = item
+				sig, err := ev.execBlock(s.Body, loopScope)
+				if err != nil {
+					return nil, err
+				}
+				if sig != nil {
+					return sig, nil
+				}
+			}
+		}
+
+	case IfStmt:
+		cv, err := ev.evalExpr(s.Cond, scope)
+		if err != nil {
+			return nil, err
+		}
+		if cv.Kind != valBool {
+			return nil, fmt.Errorf("%d:%d: if condition must be true or false", s.Line, s.Col)
+		}
+		branchScope := newEnv(scope)
+		if cv.Bool {
+			return ev.execBlock(s.Then, branchScope)
+		}
+		if len(s.Else) > 0 {
+			return ev.execBlock(s.Else, branchScope)
+		}
+
+	case ExprStmt:
+		if _, err := ev.evalExpr(s.Expr, scope); err != nil {
+			return nil, err
+		}
+	}
+	return nil, nil
+}
+
+func (ev *Evaluator) evalExpr(e Expr, scope *env) (Value, error) {
+	switch x := e.(type) {
+	case NumberLit:
+		return Value{Kind: valNum, Num: x.Val}, nil
+	case StringLit:
+		return Value{Kind: valStr, Str: x.Val}, nil
+	case BoolLit:
+		return Value{Kind: valBool, Bool: x.Val}, nil
+	case ColorLit:
+		return Value{Kind: valList, List: []Value{
+			{Kind: valNum, Num: float64(x.RGBA[0])},
+			{Kind: valNum, Num: float64(x.RGBA[1])},
+			{Kind: valNum, Num: float64(x.RGBA[2])},
+			{Kind: valNum, Num: float64(x.RGBA[3])},
+		}}, nil
+	case ListLit:
+		out := make([]Value, len(x.Elems))
+		for i, el := range x.Elems {
+			v, err := ev.evalExpr(el, scope)
+			if err != nil {
+				return Value{}, err
+			}
+			out[i] = v
+		}
+		return Value{Kind: valList, List: out}, nil
+	case IdentExpr:
+		if v, ok := scope.get(x.Name); ok {
+			return v, nil
+		}
+		return Value{}, fmt.Errorf("%d:%d: undefined identifier %q", x.Line, x.Col, x.Name)
+	case UnaryExpr:
+		v, err := ev.evalExpr(x.Val, scope)
+		if err != nil {
+			return Value{}, err
+		}
+		switch x.Op {
+		case "-":
+			if v.Kind == valNum {
+				return Value{Kind: valNum, Num: -v.Num}, nil
+			}
+			if v.Kind == valList {
+				out := make([]Value, len(v.List))
+				for i, el := range v.List {
+					if el.Kind != valNum {
+						return Value{}, fmt.Errorf("%d:%d: cannot negate a non-numeric list", x.Line, x.Col)
+					}
+					out[i] = Value{Kind: valNum, Num: -el.Num}
+				}
+				return Value{Kind: valList, List: out}, nil
+			}
+			return Value{}, fmt.Errorf("%d:%d: unary '-' requires a number or vector", x.Line, x.Col)
+		case "!":
+			if v.Kind != valBool {
+				return Value{}, fmt.Errorf("%d:%d: '!' requires true or false", x.Line, x.Col)
+			}
+			return Value{Kind: valBool, Bool: !v.Bool}, nil
+		}
+
+	case BinaryExpr:
+		if x.Op == "&&" {
+			lv, err := ev.evalExpr(x.Left, scope)
+			if err != nil {
+				return Value{}, err
+			}
+			if lv.Kind != valBool {
+				return Value{}, fmt.Errorf("%d:%d: '&&' requires true or false", x.Line, x.Col)
+			}
+			if !lv.Bool {
+				return Value{Kind: valBool, Bool: false}, nil
+			}
+			rv, err := ev.evalExpr(x.Right, scope)
+			if err != nil {
+				return Value{}, err
+			}
+			if rv.Kind != valBool {
+				return Value{}, fmt.Errorf("%d:%d: '&&' requires true or false", x.Line, x.Col)
+			}
+			return Value{Kind: valBool, Bool: rv.Bool}, nil
+		}
+		if x.Op == "||" {
+			lv, err := ev.evalExpr(x.Left, scope)
+			if err != nil {
+				return Value{}, err
+			}
+			if lv.Kind != valBool {
+				return Value{}, fmt.Errorf("%d:%d: '||' requires true or false", x.Line, x.Col)
+			}
+			if lv.Bool {
+				return Value{Kind: valBool, Bool: true}, nil
+			}
+			rv, err := ev.evalExpr(x.Right, scope)
+			if err != nil {
+				return Value{}, err
+			}
+			if rv.Kind != valBool {
+				return Value{}, fmt.Errorf("%d:%d: '||' requires true or false", x.Line, x.Col)
+			}
+			return Value{Kind: valBool, Bool: rv.Bool}, nil
+		}
+		lv, err := ev.evalExpr(x.Left, scope)
+		if err != nil {
+			return Value{}, err
+		}
+		rv, err := ev.evalExpr(x.Right, scope)
+		if err != nil {
+			return Value{}, err
+		}
+		return evalBinary(x.Op, lv, rv, x.Line, x.Col)
+
+	case IndexExpr:
+		tv, err := ev.evalExpr(x.Target, scope)
+		if err != nil {
+			return Value{}, err
+		}
+		iv, err := ev.evalExpr(x.Index, scope)
+		if err != nil {
+			return Value{}, err
+		}
+		if tv.Kind != valList || iv.Kind != valNum {
+			return Value{}, fmt.Errorf("%d:%d: index requires a list and an integer", x.Line, x.Col)
+		}
+		idx := int(iv.Num)
+		if idx < 0 || idx >= len(tv.List) {
+			return Value{}, fmt.Errorf("%d:%d: index %d out of range (0..%d)", x.Line, x.Col, idx, len(tv.List)-1)
+		}
+		return tv.List[idx], nil
+
+	case MemberExpr:
+		tv, err := ev.evalExpr(x.Target, scope)
+		if err != nil {
+			return Value{}, err
+		}
+		if tv.Kind == valModule && tv.Module != nil {
+			if val, ok := tv.Module.Exports[x.Field]; ok {
+				return val, nil
+			}
+			return Value{}, fmt.Errorf("%d:%d: module %q has no export %q", x.Line, x.Col, tv.Module.Name, x.Field)
+		}
+		if tv.Kind == valList {
+			switch x.Field {
+			case "x", "r":
+				if len(tv.List) >= 1 {
+					return tv.List[0], nil
+				}
+			case "y", "g":
+				if len(tv.List) >= 2 {
+					return tv.List[1], nil
+				}
+			case "z", "b":
+				if len(tv.List) >= 3 {
+					return tv.List[2], nil
+				}
+			case "w", "a":
+				if len(tv.List) >= 4 {
+					return tv.List[3], nil
+				}
+			case "len":
+				return Value{Kind: valNum, Num: float64(len(tv.List))}, nil
+			}
+		}
+		return Value{}, fmt.Errorf("%d:%d: unknown field %q", x.Line, x.Col, x.Field)
+
+	case CallExpr:
+		args := make([]boundArg, len(x.Args))
+		for i, a := range x.Args {
+			av, err := ev.evalExpr(a.Val, scope)
+			if err != nil {
+				return Value{}, err
+			}
+			args[i] = boundArg{Name: a.Name, Val: av}
+		}
+		if id, ok := x.Callee.(IdentExpr); ok {
+			if val, exists := scope.get(id.Name); exists {
+				if val.Kind == valFn {
+					return ev.callUserFn(val, args, x.Line, x.Col)
+				}
+				if val.Kind == valComponent {
+					return ev.callComponent(val, args, x.Line, x.Col)
+				}
+			}
+			return ev.callBuiltin(id.Name, args, x.Line, x.Col)
+		}
+		callee, err := ev.evalExpr(x.Callee, scope)
+		if err != nil {
+			return Value{}, err
+		}
+		if callee.Kind == valFn {
+			return ev.callUserFn(callee, args, x.Line, x.Col)
+		}
+		if callee.Kind == valComponent {
+			return ev.callComponent(callee, args, x.Line, x.Col)
+		}
+		return Value{}, fmt.Errorf("%d:%d: expression is not callable", x.Line, x.Col)
+	}
+	return Value{}, nil
+}
+
+func (ev *Evaluator) callUserFn(fnVal Value, args []boundArg, line, col int) (Value, error) {
+	fn := fnVal.Fn
+	if fn == nil {
+		return Value{}, fmt.Errorf("%d:%d: invalid function value", line, col)
+	}
+	if ev.callDepth > 64 {
+		return Value{}, fmt.Errorf("%d:%d: max recursion depth exceeded in %q", line, col, fn.Name)
+	}
+	ev.callDepth++
+	defer func() { ev.callDepth-- }()
+
+	fnScope, err := ev.bindParams("function", fn.Name, fn.Params, fn.ParamDefaults, args, fnVal.Env, line, col)
+	if err != nil {
+		return Value{}, err
+	}
+	sig, err := ev.execBlock(fn.Body, fnScope)
+	if err != nil {
+		return Value{}, err
+	}
+	if sig != nil {
+		return sig.val, nil
+	}
+	return Value{}, nil
+}
+
+func evalBinary(op string, l, r Value, line, col int) (Value, error) {
+	if op == "+" && (l.Kind == valStr || r.Kind == valStr) {
+		return Value{Kind: valStr, Str: l.Stringify() + r.Stringify()}, nil
+	}
+	if l.Kind == valNum && r.Kind == valNum {
+		switch op {
+		case "+":
+			return Value{Kind: valNum, Num: l.Num + r.Num}, nil
+		case "-":
+			return Value{Kind: valNum, Num: l.Num - r.Num}, nil
+		case "*":
+			return Value{Kind: valNum, Num: l.Num * r.Num}, nil
+		case "/":
+			if r.Num == 0 {
+				return Value{}, fmt.Errorf("%d:%d: division by zero", line, col)
+			}
+			return Value{Kind: valNum, Num: l.Num / r.Num}, nil
+		case "%":
+			if int64(r.Num) == 0 {
+				return Value{}, fmt.Errorf("%d:%d: modulo by zero", line, col)
+			}
+			return Value{Kind: valNum, Num: float64(int64(l.Num) % int64(r.Num))}, nil
+		case "==":
+			return Value{Kind: valBool, Bool: l.Num == r.Num}, nil
+		case "!=":
+			return Value{Kind: valBool, Bool: l.Num != r.Num}, nil
+		case "<":
+			return Value{Kind: valBool, Bool: l.Num < r.Num}, nil
+		case "<=":
+			return Value{Kind: valBool, Bool: l.Num <= r.Num}, nil
+		case ">":
+			return Value{Kind: valBool, Bool: l.Num > r.Num}, nil
+		case ">=":
+			return Value{Kind: valBool, Bool: l.Num >= r.Num}, nil
+		}
+	}
+	if l.Kind == valStr && r.Kind == valStr {
+		switch op {
+		case "==":
+			return Value{Kind: valBool, Bool: l.Str == r.Str}, nil
+		case "!=":
+			return Value{Kind: valBool, Bool: l.Str != r.Str}, nil
+		}
+	}
+	if l.Kind == valList && r.Kind == valList && len(l.List) == len(r.List) {
+		switch op {
+		case "+", "-":
+			out := make([]Value, len(l.List))
+			for i := range l.List {
+				if l.List[i].Kind != valNum || r.List[i].Kind != valNum {
+					return Value{}, fmt.Errorf("%d:%d: vector operation requires numeric elements", line, col)
+				}
+				if op == "+" {
+					out[i] = Value{Kind: valNum, Num: l.List[i].Num + r.List[i].Num}
+				} else {
+					out[i] = Value{Kind: valNum, Num: l.List[i].Num - r.List[i].Num}
+				}
+			}
+			return Value{Kind: valList, List: out}, nil
+		case "==", "!=":
+			eq := true
+			for i := range l.List {
+				if !valuesEqual(l.List[i], r.List[i]) {
+					eq = false
+					break
+				}
+			}
+			if op == "!=" {
+				eq = !eq
+			}
+			return Value{Kind: valBool, Bool: eq}, nil
+		}
+	}
+	if l.Kind == valList && r.Kind == valNum && (op == "*" || op == "/") {
+		if op == "/" && r.Num == 0 {
+			return Value{}, fmt.Errorf("%d:%d: division by zero", line, col)
+		}
+		out := make([]Value, len(l.List))
+		for i := range l.List {
+			if l.List[i].Kind != valNum {
+				return Value{}, fmt.Errorf("%d:%d: vector scaling requires numeric elements", line, col)
+			}
+			if op == "*" {
+				out[i] = Value{Kind: valNum, Num: l.List[i].Num * r.Num}
+			} else {
+				out[i] = Value{Kind: valNum, Num: l.List[i].Num / r.Num}
+			}
+		}
+		return Value{Kind: valList, List: out}, nil
+	}
+	if l.Kind == valNum && r.Kind == valList && op == "*" {
+		out := make([]Value, len(r.List))
+		for i := range r.List {
+			if r.List[i].Kind != valNum {
+				return Value{}, fmt.Errorf("%d:%d: vector scaling requires numeric elements", line, col)
+			}
+			out[i] = Value{Kind: valNum, Num: l.Num * r.List[i].Num}
+		}
+		return Value{Kind: valList, List: out}, nil
+	}
+	if op == "==" || op == "!=" {
+		eq := valuesEqual(l, r)
+		if op == "!=" {
+			eq = !eq
+		}
+		return Value{Kind: valBool, Bool: eq}, nil
+	}
+	return Value{}, fmt.Errorf("%d:%d: operator %q is not valid for these values", line, col, op)
+}
+</file>
+
+<file path="pkg/lang/value.go">
+package lang
+
+import (
+	"fmt"
+	"strings"
+
+	"macaron/pkg/mesh"
+
+	rl "github.com/gen2brain/raylib-go/raylib"
+)
+
+// SceneResult is the compiled output of a .mac script.
+type SceneResult struct {
+	SceneName  string
+	ShowGrid   bool
+	HasGridSet bool
+	Objects    []mesh.Object
+	Materials  map[string]mesh.Material
+
+	HasCamera bool
+	CamPos    rl.Vector3
+	CamTarget rl.Vector3
+	CamFOV    float32
+
+	HasBgColor bool
+	BgColor    [4]float32
+
+	Rigs  []mesh.Skeleton
+	Anims []mesh.AnimationClip
+
+	// Dependencies lists absolute paths of all transitively imported .mac files.
+	Dependencies []string
+	Warnings     []string
+}
+
+type valKind int
+
+const (
+	valNil valKind = iota
+	valNum
+	valStr
+	valBool
+	valList
+	valMesh
+	valMat
+	valFn
+	valRig
+	valComponent
+	valPrefab
+	valModule
+)
+
+// PrefabData holds an isolated object hierarchy in its own (0,0,0) coordinate frame.
+type PrefabData struct {
+	Name      string
+	Objects   []mesh.Object
+	Rigs      []mesh.Skeleton
+	Anims     []mesh.AnimationClip
+	SlotNames map[int]string // maps local object ID -> declared slot name
+}
+
+// ModuleData holds an imported .mac file's exported symbols and scene prefab.
+type ModuleData struct {
+	Name      string
+	Path      string
+	Exports   map[string]Value
+	Materials map[string]mesh.Material
+	Prefab    PrefabData
+}
+
+type Value struct {
+	Kind    valKind
+	Num     float64
+	Str     string
+	Bool    bool
+	List    []Value
+	Mesh    mesh.Data
+	Mat     mesh.Material
+	Fn      *FnStmt
+	Comp    *ComponentStmt
+	Env     *env
+	RigName string
+	Prefab  *PrefabData
+	Module  *ModuleData
+}
+
+type boundArg struct {
+	Name string
+	Val  Value
+}
+
+func (v Value) Stringify() string {
+	switch v.Kind {
+	case valNum:
+		if v.Num == float64(int64(v.Num)) {
+			return fmt.Sprintf("%d", int64(v.Num))
+		}
+		return fmt.Sprintf("%g", v.Num)
+	case valStr:
+		return v.Str
+	case valBool:
+		if v.Bool {
+			return "true"
+		}
+		return "false"
+	case valList:
+		parts := make([]string, len(v.List))
+		for i, e := range v.List {
+			parts[i] = e.Stringify()
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
+	case valMesh:
+		return fmt.Sprintf("<mesh %d verts, %d faces>", len(v.Mesh.Vertices), len(v.Mesh.Faces))
+	case valMat:
+		return "<material>"
+	case valFn:
+		return "<function>"
+	case valRig:
+		return "<rig " + v.RigName + ">"
+	case valComponent:
+		if v.Comp != nil {
+			return "<component " + v.Comp.Name + ">"
+		}
+		return "<component>"
+	case valPrefab:
+		if v.Prefab != nil {
+			return fmt.Sprintf("<prefab %q (%d objs)>", v.Prefab.Name, len(v.Prefab.Objects))
+		}
+		return "<prefab>"
+	case valModule:
+		if v.Module != nil {
+			return "<module " + v.Module.Name + ">"
+		}
+		return "<module>"
+	default:
+		return "<nil>"
+	}
+}
+
+func (v Value) asVec3() (rl.Vector3, bool) {
+	if v.Kind != valList || len(v.List) != 3 {
+		return rl.Vector3{}, false
+	}
+	for _, e := range v.List {
+		if e.Kind != valNum {
+			return rl.Vector3{}, false
+		}
+	}
+	return rl.Vector3{X: float32(v.List[0].Num), Y: float32(v.List[1].Num), Z: float32(v.List[2].Num)}, true
+}
+
+func (v Value) asVec2() (rl.Vector2, bool) {
+	if v.Kind != valList || len(v.List) != 2 {
+		return rl.Vector2{}, false
+	}
+	if v.List[0].Kind != valNum || v.List[1].Kind != valNum {
+		return rl.Vector2{}, false
+	}
+	return rl.Vector2{X: float32(v.List[0].Num), Y: float32(v.List[1].Num)}, true
+}
+
+func (v Value) asColor() ([4]float32, bool) {
+	if v.Kind != valList || (len(v.List) != 3 && len(v.List) != 4) {
+		return [4]float32{}, false
+	}
+	for _, e := range v.List {
+		if e.Kind != valNum {
+			return [4]float32{}, false
+		}
+	}
+	a := float32(1.0)
+	if len(v.List) == 4 {
+		a = float32(v.List[3].Num)
+	}
+	return [4]float32{float32(v.List[0].Num), float32(v.List[1].Num), float32(v.List[2].Num), a}, true
+}
+
+func valuesEqual(a, b Value) bool {
+	if a.Kind != b.Kind {
+		return false
+	}
+	switch a.Kind {
+	case valNil:
+		return true
+	case valNum:
+		return a.Num == b.Num
+	case valStr:
+		return a.Str == b.Str
+	case valBool:
+		return a.Bool == b.Bool
+	case valList:
+		if len(a.List) != len(b.List) {
+			return false
+		}
+		for i := range a.List {
+			if !valuesEqual(a.List[i], b.List[i]) {
+				return false
+			}
+		}
+		return true
+	}
+	return a.Stringify() == b.Stringify()
+}
+
+type env struct {
+	vars   map[string]Value
+	parent *env
+}
+
+func newEnv(parent *env) *env {
+	return &env{vars: make(map[string]Value), parent: parent}
+}
+
+func (e *env) get(name string) (Value, bool) {
+	if v, ok := e.vars[name]; ok {
+		return v, true
+	}
+	if e.parent != nil {
+		return e.parent.get(name)
+	}
+	return Value{}, false
+}
+
+func (e *env) set(name string, v Value) bool {
+	if _, ok := e.vars[name]; ok {
+		e.vars[name] = v
+		return true
+	}
+	if e.parent != nil {
+		return e.parent.set(name, v)
+	}
+	return false
+}
+
+type returnSignal struct {
+	val Value
+}
+
+type skinOpRequest struct {
+	kind          string // "skin", "attach", "weight", "smooth_weights", "prune_weights", "normalize_weights"
+	rigName       string
+	mode          string
+	falloff       float32
+	maxInfluences int
+	boneName      string
+	center        rl.Vector3
+	radius        float32
+	strength      float32
+	iterations    int
+	factor        float32
+	threshold     float32
+	line, col     int
+}
+
+func resolveArg(args []boundArg, idx int, names ...string) (Value, bool) {
+	for _, a := range args {
+		for _, n := range names {
+			if a.Name == n {
+				return a.Val, true
+			}
+		}
+	}
+	posCount := 0
+	for _, a := range args {
+		if a.Name == "" {
+			if posCount == idx {
+				return a.Val, true
+			}
+			posCount++
+		}
+	}
+	return Value{}, false
+}
+
+func numArg(args []boundArg, idx int, def float64, names ...string) (float64, error) {
+	v, ok := resolveArg(args, idx, names...)
+	if !ok {
+		return def, nil
+	}
+	if v.Kind != valNum {
+		name := fmt.Sprintf("argument %d", idx+1)
+		if len(names) > 0 {
+			name = names[0]
+		}
+		return 0, fmt.Errorf("%s must be a number", name)
+	}
+	return v.Num, nil
+}
+
+func cloneMeshData(m mesh.Data) mesh.Data {
+	cp := mesh.Data{
+		Vertices: append([]mesh.Vertex(nil), m.Vertices...),
+		Faces:    make([]mesh.Face, len(m.Faces)),
+		Edges:    append([]mesh.Edge(nil), m.Edges...),
+	}
+	for i, f := range m.Faces {
+		cp.Faces[i] = f
+		cp.Faces[i].Indices = append([]int(nil), f.Indices...)
+		if len(f.UVs) > 0 {
+			cp.Faces[i].UVs = append([]rl.Vector2(nil), f.UVs...)
+		}
+	}
+	return cp
+}
+
+func cloneObject(o mesh.Object) mesh.Object {
+	cp := o
+	cp.Mesh = cloneMeshData(o.Mesh)
+	cp.DerivedMesh = mesh.Data{}
+	cp.SkinnedMesh = mesh.Data{}
+	return cp
+}
+</file>
+
+<file path="pkg/lang/props.go">
+package lang
+
+import (
+	"fmt"
+
+	"macaron/pkg/mesh"
+
+	rl "github.com/gen2brain/raylib-go/raylib"
+)
+
+func (ev *Evaluator) applyPoseProp(bk *mesh.BoneKeyframe, name string, v Value, line, col int) error {
+	switch name {
+	case "rot", "rotation":
+		vec, ok := v.asVec3()
+		if !ok {
+			return fmt.Errorf("%d:%d: pose.%s must be [rx, ry, rz] in degrees", line, col, name)
+		}
+		bk.HasRot = true
+		bk.RotOffset = mesh.QuatFromEulerXYZDeg(vec.X, vec.Y, vec.Z)
+	case "pos", "position":
+		vec, ok := v.asVec3()
+		if !ok {
+			return fmt.Errorf("%d:%d: pose.%s must be [x, y, z]", line, col, name)
+		}
+		bk.HasPos = true
+		bk.PosOffset = vec
+	case "scale":
+		if v.Kind == valNum {
+			s := float32(v.Num)
+			bk.HasScale = true
+			bk.Scale = rl.Vector3{X: s, Y: s, Z: s}
+			return nil
+		}
+		vec, ok := v.asVec3()
+		if !ok {
+			return fmt.Errorf("%d:%d: pose.scale must be a number or [sx, sy, sz]", line, col)
+		}
+		bk.HasScale = true
+		bk.Scale = vec
+	default:
+		return fmt.Errorf("%d:%d: unknown pose property %q", line, col, name)
+	}
+	return nil
+}
+
+func (ev *Evaluator) applyIKProp(ik *mesh.IKTarget, name string, v Value, line, col int) error {
+	switch name {
+	case "target":
+		vec, ok := v.asVec3()
+		if !ok {
+			return fmt.Errorf("%d:%d: ik.target must be [x, y, z]", line, col)
+		}
+		ik.Target = vec
+	case "pole":
+		vec, ok := v.asVec3()
+		if !ok {
+			return fmt.Errorf("%d:%d: ik.pole must be [x, y, z]", line, col)
+		}
+		ik.Pole = vec
+		ik.HasPole = true
+	case "chain", "chain_len", "chainlen":
+		if v.Kind != valNum {
+			return fmt.Errorf("%d:%d: ik.chain must be a number", line, col)
+		}
+		ik.ChainLen = int(v.Num)
+	case "use_head":
+		if v.Kind != valBool {
+			return fmt.Errorf("%d:%d: ik.use_head must be true or false", line, col)
+		}
+		ik.UseHead = v.Bool
+	default:
+		return fmt.Errorf("%d:%d: unknown ik property %q", line, col, name)
+	}
+	return nil
+}
+
+func (ev *Evaluator) applyBoneProp(boneIdx int, name string, v Value, line, col int) error {
+	if ev.curRigIdx < 0 || ev.curRigIdx >= len(ev.res.Rigs) {
+		return fmt.Errorf("%d:%d: bone property %q outside rig", line, col, name)
+	}
+	skel := &ev.res.Rigs[ev.curRigIdx]
+	if boneIdx < 0 || boneIdx >= len(skel.Bones) {
+		return fmt.Errorf("%d:%d: invalid bone index", line, col)
+	}
+	b := &skel.Bones[boneIdx]
+	switch name {
+	case "parent":
+		if v.Kind != valStr {
+			return fmt.Errorf("%d:%d: bone.parent must be a bone name string", line, col)
+		}
+		pi := skel.FindBone(v.Str)
+		if pi < 0 {
+			return fmt.Errorf("%d:%d: bone.parent unknown bone %q", line, col, v.Str)
+		}
+		b.Parent = pi
+	case "head":
+		vec, ok := v.asVec3()
+		if !ok {
+			return fmt.Errorf("%d:%d: bone.head must be [x, y, z]", line, col)
+		}
+		b.Head = vec
+		ev.boneHeadSet = true
+	case "tail":
+		vec, ok := v.asVec3()
+		if !ok {
+			return fmt.Errorf("%d:%d: bone.tail must be [x, y, z]", line, col)
+		}
+		b.Tail = vec
+		ev.boneTailSet = true
+	case "roll":
+		if v.Kind != valNum {
+			return fmt.Errorf("%d:%d: bone.roll must be a number", line, col)
+		}
+		b.Roll = float32(v.Num)
+	case "radius", "r":
+		if v.Kind != valNum {
+			return fmt.Errorf("%d:%d: bone.radius must be a number", line, col)
+		}
+		b.Radius = float32(v.Num)
+	case "weight":
+		if v.Kind != valNum {
+			return fmt.Errorf("%d:%d: bone.weight must be a number", line, col)
+		}
+		b.Weight = float32(v.Num)
+	case "deform":
+		if v.Kind != valBool {
+			return fmt.Errorf("%d:%d: bone.deform must be true or false", line, col)
+		}
+		b.Deform = v.Bool
+	case "length":
+		if v.Kind != valNum {
+			return fmt.Errorf("%d:%d: bone.length must be a number", line, col)
+		}
+		ev.boneLenHint = float32(v.Num)
+	default:
+		return fmt.Errorf("%d:%d: unknown bone property %q", line, col, name)
+	}
+	return nil
+}
+
+func (ev *Evaluator) applyKeyProp(kf *mesh.AnimKeyframe, name string, v Value, line, col int) error {
+	switch name {
+	case "ease", "interpolation", "interp":
+		if v.Kind != valStr {
+			return fmt.Errorf("%d:%d: key.ease must be a string", line, col)
+		}
+		kf.Ease = v.Str
+	default:
+		return fmt.Errorf("%d:%d: unknown key property %q", line, col, name)
+	}
+	return nil
+}
+
+func (ev *Evaluator) applyAnimProp(clip *mesh.AnimationClip, name string, v Value, line, col int) error {
+	switch name {
+	case "rig":
+		if v.Kind == valRig {
+			clip.RigName = v.RigName
+			return nil
+		}
+		if v.Kind == valStr {
+			clip.RigName = v.Str
+			return nil
+		}
+		return fmt.Errorf("%d:%d: anim.rig must be a rig name", line, col)
+	case "fps":
+		if v.Kind != valNum {
+			return fmt.Errorf("%d:%d: anim.fps must be a number", line, col)
+		}
+		clip.FPS = float32(v.Num)
+	case "duration":
+		if v.Kind != valNum {
+			return fmt.Errorf("%d:%d: anim.duration must be a number", line, col)
+		}
+		clip.Duration = float32(v.Num)
+	case "loop":
+		if v.Kind != valBool {
+			return fmt.Errorf("%d:%d: anim.loop must be true or false", line, col)
+		}
+		clip.Loop = v.Bool
+	default:
+		return fmt.Errorf("%d:%d: unknown anim property %q", line, col, name)
+	}
+	return nil
+}
+
+func (ev *Evaluator) applyObjProp(obj *mesh.Object, name string, v Value, line, col int) error {
+	switch name {
+	case "at", "pos", "position":
+		vec, ok := v.asVec3()
+		if !ok {
+			return fmt.Errorf("%d:%d: %s must be [x, y, z]", line, col, name)
+		}
+		obj.Position = vec
+	case "rot", "rotation":
+		vec, ok := v.asVec3()
+		if !ok {
+			return fmt.Errorf("%d:%d: %s must be [rx, ry, rz] in degrees", line, col, name)
+		}
+		obj.Rotation = vec
+	case "scale":
+		if v.Kind == valNum {
+			s := float32(v.Num)
+			obj.Scale = rl.Vector3{X: s, Y: s, Z: s}
+			return nil
+		}
+		vec, ok := v.asVec3()
+		if !ok {
+			return fmt.Errorf("%d:%d: scale must be a number or [sx, sy, sz]", line, col)
+		}
+		obj.Scale = vec
+	case "material", "mat":
+		if v.Kind == valMat {
+			obj.Material = v.Mat
+			return nil
+		}
+		if v.Kind == valStr {
+			if m, ok := ev.res.Materials[v.Str]; ok {
+				obj.Material = m
+				return nil
+			}
+			return fmt.Errorf("%d:%d: unknown material %q", line, col, v.Str)
+		}
+		return fmt.Errorf("%d:%d: material must be a material reference", line, col)
+	case "rig":
+		if v.Kind == valRig {
+			obj.RigName = v.RigName
+			return nil
+		}
+		if v.Kind == valStr {
+			obj.RigName = v.Str
+			return nil
+		}
+		return fmt.Errorf("%d:%d: rig must be a rig name", line, col)
+	case "color":
+		c, ok := v.asColor()
+		if !ok {
+			return fmt.Errorf("%d:%d: color must be a hex color or [r, g, b(, a)]", line, col)
+		}
+		obj.Material.Color = c
+	case "roughness":
+		if v.Kind != valNum {
+			return fmt.Errorf("%d:%d: roughness must be a number", line, col)
+		}
+		obj.Material.Roughness = float32(v.Num)
+	case "metallic":
+		if v.Kind != valNum {
+			return fmt.Errorf("%d:%d: metallic must be a number", line, col)
+		}
+		obj.Material.Metallic = float32(v.Num)
+	case "opacity":
+		if v.Kind != valNum {
+			return fmt.Errorf("%d:%d: opacity must be a number", line, col)
+		}
+		obj.Material.Opacity = float32(v.Num)
+	case "texture":
+		if v.Kind != valStr {
+			return fmt.Errorf("%d:%d: texture must be a path string", line, col)
+		}
+		obj.Material.TexturePath = v.Str
+	case "double_sided":
+		if v.Kind != valBool {
+			return fmt.Errorf("%d:%d: double_sided must be true or false", line, col)
+		}
+		obj.Material.DoubleSided = v.Bool
+	case "visible":
+		if v.Kind != valBool {
+			return fmt.Errorf("%d:%d: visible must be true or false", line, col)
+		}
+		obj.Visible = v.Bool
+	case "wireframe":
+		if v.Kind != valBool {
+			return fmt.Errorf("%d:%d: wireframe must be true or false", line, col)
+		}
+		obj.Wireframe = v.Bool
+	default:
+		return fmt.Errorf("%d:%d: unknown object property %q", line, col, name)
+	}
+	return nil
+}
+
+func (ev *Evaluator) finalizeObject(built *mesh.Object, line, col int) error {
+	reqs := ev.pendingSkin
+	ev.pendingSkin = nil
+
+	if built.RigName == "" && len(reqs) == 0 {
+		return nil
+	}
+
+	// Bake object local transform into vertices so rig-space coordinates
+	// and glTF 2.0 skinned-mesh rules match identically.
+	identityPos := built.Position == (rl.Vector3{})
+	identityRot := built.Rotation == (rl.Vector3{})
+	identityScale := built.Scale == (rl.Vector3{X: 1, Y: 1, Z: 1})
+	if !identityPos || !identityRot || !identityScale {
+		mat := built.GetLocalMatrix()
+		rotMat := rl.MatrixRotateXYZ(rl.Vector3{
+			X: built.Rotation.X * rl.Deg2rad,
+			Y: built.Rotation.Y * rl.Deg2rad,
+			Z: built.Rotation.Z * rl.Deg2rad,
+		})
+		for vi := range built.Mesh.Vertices {
+			built.Mesh.Vertices[vi].Position = rl.Vector3Transform(built.Mesh.Vertices[vi].Position, mat)
+			n := rl.Vector3Transform(built.Mesh.Vertices[vi].Normal, rotMat)
+			if rl.Vector3Length(n) > 1e-5 {
+				built.Mesh.Vertices[vi].Normal = rl.Vector3Normalize(n)
+			}
+		}
+		built.Mesh.RecalculateNormals()
+		built.Position = rl.Vector3{}
+		built.Rotation = rl.Vector3{}
+		built.Scale = rl.Vector3{X: 1, Y: 1, Z: 1}
+		built.IsDirty = true
+	}
+
+	if len(reqs) == 0 {
+		reqs = append(reqs, skinOpRequest{
+			kind: "skin", rigName: built.RigName, mode: "smooth", falloff: 2.5,
+			maxInfluences: 4, line: line, col: col,
+		})
+	}
+
+	for _, req := range reqs {
+		rName := req.rigName
+		if rName == "" {
+			rName = built.RigName
+		}
+		ri, ok := ev.rigByName[rName]
+		if !ok {
+			return fmt.Errorf("%d:%d: unknown rig %q", req.line, req.col, rName)
+		}
+		if built.RigName == "" {
+			built.RigName = rName
+		}
+		skel := &ev.res.Rigs[ri]
+		switch req.kind {
+		case "skin":
+			built.Mesh.AutoSkin(skel, req.mode, req.falloff, req.maxInfluences)
+		case "attach":
+			if !built.Mesh.AttachToBone(skel, req.boneName) {
+				return fmt.Errorf("%d:%d: attach: unknown bone %q in rig %q", req.line, req.col, req.boneName, rName)
+			}
+			built.AttachedBone = req.boneName
+		case "weight":
+			if !built.Mesh.PaintBoneWeight(skel, req.boneName, req.center, req.radius, req.strength) {
+				return fmt.Errorf("%d:%d: weight: unknown bone %q in rig %q", req.line, req.col, req.boneName, rName)
+			}
+		case "smooth_weights":
+			built.Mesh.SmoothSkinWeights(req.iterations, req.factor)
+		case "prune_weights":
+			built.Mesh.PruneSkinWeights(req.threshold)
+		case "normalize_weights":
+			built.Mesh.NormalizeSkinWeights()
+		}
+	}
+	return nil
+}
+</file>
+
+<file path="pkg/lang/builtins.go">
+package lang
+
+import (
+	"fmt"
+	"math"
+
+	"macaron/pkg/mesh"
+
+	rl "github.com/gen2brain/raylib-go/raylib"
+)
+
+func (ev *Evaluator) callBuiltin(name string, args []boundArg, line, col int) (Value, error) {
+	num := func(idx int, def float64, names ...string) (float64, error) {
+		v, err := numArg(args, idx, def, names...)
+		if err != nil {
+			return 0, fmt.Errorf("%d:%d: %s: %v", line, col, name, err)
+		}
+		return v, nil
+	}
+
+	if ev.curRigIdx >= 0 && name == "mirror_bones" {
+		fromS := "_L"
+		if fv, ok := resolveArg(args, 0, "from"); ok && fv.Kind == valStr {
+			fromS = fv.Str
+		}
+		toS := "_R"
+		if tv, ok := resolveArg(args, 1, "to"); ok && tv.Kind == valStr {
+			toS = tv.Str
+		}
+		axis, _ := num(2, 0, "axis")
+		ev.res.Rigs[ev.curRigIdx].MirrorBones(fromS, toS, int(axis))
+		return Value{}, nil
+	}
+
+	switch name {
+	case "sin":
+		x, err := num(0, 0, "x")
+		return Value{Kind: valNum, Num: math.Sin(x)}, err
+	case "cos":
+		x, err := num(0, 0, "x")
+		return Value{Kind: valNum, Num: math.Cos(x)}, err
+	case "tan":
+		x, err := num(0, 0, "x")
+		return Value{Kind: valNum, Num: math.Tan(x)}, err
+	case "abs":
+		x, err := num(0, 0, "x")
+		return Value{Kind: valNum, Num: math.Abs(x)}, err
+	case "sqrt":
+		x, err := num(0, 0, "x")
+		return Value{Kind: valNum, Num: math.Sqrt(x)}, err
+	case "floor":
+		x, err := num(0, 0, "x")
+		return Value{Kind: valNum, Num: math.Floor(x)}, err
+	case "ceil":
+		x, err := num(0, 0, "x")
+		return Value{Kind: valNum, Num: math.Ceil(x)}, err
+	case "round":
+		x, err := num(0, 0, "x")
+		return Value{Kind: valNum, Num: math.Round(x)}, err
+	case "rad":
+		x, err := num(0, 0, "deg")
+		return Value{Kind: valNum, Num: x * math.Pi / 180.0}, err
+	case "deg":
+		x, err := num(0, 0, "rad")
+		return Value{Kind: valNum, Num: x * 180.0 / math.Pi}, err
+	case "pow":
+		a, err := num(0, 0, "a")
+		if err != nil {
+			return Value{}, err
+		}
+		b, err := num(1, 1, "b")
+		return Value{Kind: valNum, Num: math.Pow(a, b)}, err
+	case "min":
+		a, err := num(0, 0, "a")
+		if err != nil {
+			return Value{}, err
+		}
+		b, err := num(1, 0, "b")
+		return Value{Kind: valNum, Num: math.Min(a, b)}, err
+	case "max":
+		a, err := num(0, 0, "a")
+		if err != nil {
+			return Value{}, err
+		}
+		b, err := num(1, 0, "b")
+		return Value{Kind: valNum, Num: math.Max(a, b)}, err
+	case "clamp":
+		x, _ := num(0, 0, "x")
+		lo, _ := num(1, 0, "min")
+		hi, _ := num(2, 1, "max")
+		if x < lo {
+			x = lo
+		} else if x > hi {
+			x = hi
+		}
+		return Value{Kind: valNum, Num: x}, nil
+	case "lerp":
+		a, _ := num(0, 0, "a")
+		b, _ := num(1, 1, "b")
+		t, _ := num(2, 0.5, "t")
+		return Value{Kind: valNum, Num: a + (b-a)*t}, nil
+	case "rgb":
+		r, _ := num(0, 1, "r")
+		g, _ := num(1, 1, "g")
+		b, _ := num(2, 1, "b")
+		return Value{Kind: valList, List: []Value{
+			{Kind: valNum, Num: r}, {Kind: valNum, Num: g}, {Kind: valNum, Num: b}, {Kind: valNum, Num: 1},
+		}}, nil
+	case "rgba":
+		r, _ := num(0, 1, "r")
+		g, _ := num(1, 1, "g")
+		b, _ := num(2, 1, "b")
+		a, _ := num(3, 1, "a")
+		return Value{Kind: valList, List: []Value{
+			{Kind: valNum, Num: r}, {Kind: valNum, Num: g}, {Kind: valNum, Num: b}, {Kind: valNum, Num: a},
+		}}, nil
+	case "vec2":
+		x, _ := num(0, 0, "x")
+		y, _ := num(1, 0, "y")
+		return Value{Kind: valList, List: []Value{{Kind: valNum, Num: x}, {Kind: valNum, Num: y}}}, nil
+	case "vec3":
+		x, _ := num(0, 0, "x")
+		y, _ := num(1, 0, "y")
+		z, _ := num(2, 0, "z")
+		return Value{Kind: valList, List: []Value{{Kind: valNum, Num: x}, {Kind: valNum, Num: y}, {Kind: valNum, Num: z}}}, nil
+	}
+
+	// 3D primitives return a mesh value and can be used as object initializers.
+	switch name {
+	case "cube":
+		size, err := num(0, 1.0, "size")
+		if err != nil {
+			return Value{}, err
+		}
+		return Value{Kind: valMesh, Mesh: mesh.Cube(float32(size))}, nil
+	case "box":
+		w, _ := num(0, 1.0, "w", "width")
+		h, _ := num(1, 1.0, "h", "height")
+		d, _ := num(2, 1.0, "d", "depth")
+		return Value{Kind: valMesh, Mesh: mesh.Box(float32(w), float32(h), float32(d))}, nil
+	case "plane":
+		size, _ := num(0, 2.0, "size")
+		return Value{Kind: valMesh, Mesh: mesh.Plane(float32(size))}, nil
+	case "quad":
+		w, _ := num(0, 2.0, "w", "width")
+		h, _ := num(1, 2.0, "h", "height")
+		return Value{Kind: valMesh, Mesh: mesh.TexturedPlane(float32(w), float32(h))}, nil
+	case "sphere":
+		r, _ := num(0, 1.0, "radius", "r")
+		rings, _ := num(1, 12, "rings")
+		segs, _ := num(2, 16, "segments", "seg")
+		return Value{Kind: valMesh, Mesh: mesh.UVSphere(float32(r), int(rings), int(segs))}, nil
+	case "cylinder":
+		r, _ := num(0, 0.5, "radius", "r")
+		h, _ := num(1, 2.0, "height", "h")
+		segs, _ := num(2, 16, "segments", "seg")
+		return Value{Kind: valMesh, Mesh: mesh.Cylinder(float32(r), float32(h), int(segs))}, nil
+	case "cone":
+		r, _ := num(0, 0.5, "radius", "r")
+		h, _ := num(1, 2.0, "height", "h")
+		segs, _ := num(2, 16, "segments", "seg")
+		return Value{Kind: valMesh, Mesh: mesh.Cone(float32(r), float32(h), int(segs))}, nil
+	case "torus":
+		major, _ := num(0, 1.0, "major", "R")
+		minor, _ := num(1, 0.3, "minor", "r")
+		majorSeg, _ := num(2, 24, "major_seg", "major_segments")
+		minorSeg, _ := num(3, 12, "minor_seg", "minor_segments")
+		return Value{Kind: valMesh, Mesh: mesh.Torus(float32(major), float32(minor), int(majorSeg), int(minorSeg))}, nil
+	case "circle":
+		r, _ := num(0, 1.0, "radius", "r")
+		segs, _ := num(1, 16, "segments", "seg")
+		return Value{Kind: valMesh, Mesh: mesh.Circle(float32(r), int(segs))}, nil
+	case "poly":
+		return ev.buildPoly(args, line, col)
+	}
+
+	// Everything below is only valid while building an object's mesh.
+	if ev.curObjIdx >= 0 && ev.curObjIdx < len(ev.res.Objects) {
+		return ev.execMeshOp(name, args, line, col)
+	}
+	return Value{}, fmt.Errorf("%d:%d: unknown function %q", line, col, name)
+}
+
+func (ev *Evaluator) buildPoly(args []boundArg, line, col int) (Value, error) {
+	vv, ok1 := resolveArg(args, 0, "verts", "vertices")
+	fv, ok2 := resolveArg(args, 1, "faces")
+	if !ok1 || !ok2 || vv.Kind != valList || fv.Kind != valList {
+		return Value{}, fmt.Errorf("%d:%d: poly needs verts: [[x,y,z], ...] and faces: [[i0,i1,i2,...], ...]", line, col)
+	}
+	var m mesh.Data
+	for i, item := range vv.List {
+		pos, ok := item.asVec3()
+		if !ok {
+			return Value{}, fmt.Errorf("%d:%d: poly vertex %d must be [x, y, z]", line, col, i)
+		}
+		m.Vertices = append(m.Vertices, mesh.Vertex{Position: pos})
+	}
+	for fi, fItem := range fv.List {
+		if fItem.Kind != valList || len(fItem.List) < 3 {
+			return Value{}, fmt.Errorf("%d:%d: poly face %d must have at least 3 vertex indices", line, col, fi)
+		}
+		inds := make([]int, len(fItem.List))
+		for j, iv := range fItem.List {
+			if iv.Kind != valNum {
+				return Value{}, fmt.Errorf("%d:%d: poly face %d index must be an integer", line, col, fi)
+			}
+			idx := int(iv.Num)
+			if idx < 0 || idx >= len(m.Vertices) {
+				return Value{}, fmt.Errorf("%d:%d: poly face %d index %d is out of range", line, col, fi, idx)
+			}
+			inds[j] = idx
+		}
+		m.Faces = append(m.Faces, mesh.Face{Indices: inds})
+	}
+	if len(m.Vertices) == 0 || len(m.Faces) == 0 {
+		return Value{}, fmt.Errorf("%d:%d: poly needs at least one vertex and one face", line, col)
+	}
+	m.RebuildEdges()
+	m.RecalculateNormals()
+	m.AutoGeneratePlanarUVs()
+	return Value{Kind: valMesh, Mesh: m}, nil
+}
+
+func (ev *Evaluator) execMeshOp(name string, args []boundArg, line, col int) (Value, error) {
+	obj := &ev.res.Objects[ev.curObjIdx]
+	m := &obj.Mesh
+	num := func(idx int, def float64, names ...string) (float64, error) {
+		v, err := numArg(args, idx, def, names...)
+		if err != nil {
+			return 0, fmt.Errorf("%d:%d: %s: %v", line, col, name, err)
+		}
+		return v, nil
+	}
+	opErr := func(format string, a ...any) (Value, error) {
+		return Value{}, fmt.Errorf("%d:%d: %s: %s", line, col, name, fmt.Sprintf(format, a...))
+	}
+
+	switch name {
+	case "extrude":
+		dist, _ := num(1, 0.5, "dist", "distance", "d")
+		if fv, ok := resolveArg(args, 0, "faces"); ok {
+			if fv.Kind != valList {
+				return opErr("faces must be a list of face indices")
+			}
+			for _, item := range fv.List {
+				if item.Kind != valNum {
+					return opErr("face indices must be numbers")
+				}
+				fi := int(item.Num)
+				if fi < 0 || fi >= len(m.Faces) {
+					return opErr("face %d out of range (0..%d)", fi, len(m.Faces)-1)
+				}
+				m.ExtrudeFace(fi, float32(dist))
+			}
+			return Value{}, nil
+		}
+		fi, _ := num(0, 0, "face", "f")
+		faceIdx := int(fi)
+		if faceIdx < 0 || faceIdx >= len(m.Faces) {
+			return opErr("face %d out of range (0..%d)", faceIdx, len(m.Faces)-1)
+		}
+		m.ExtrudeFace(faceIdx, float32(dist))
+		return Value{}, nil
+
+	case "inset":
+		fi, _ := num(0, 0, "face", "f")
+		factor, _ := num(1, 0.2, "factor", "amount")
+		faceIdx := int(fi)
+		if faceIdx < 0 || faceIdx >= len(m.Faces) {
+			return opErr("face %d out of range (0..%d)", faceIdx, len(m.Faces)-1)
+		}
+		m.InsetFace(faceIdx, float32(factor))
+		return Value{}, nil
+
+	case "subdivide":
+		fi, ok := resolveArg(args, 0, "face", "f")
+		if !ok {
+			orig := len(m.Faces)
+			for i := 0; i < orig; i++ {
+				m.SubdivideFace(i)
+			}
+			return Value{}, nil
+		}
+		if fi.Kind != valNum {
+			return opErr("face must be a number")
+		}
+		faceIdx := int(fi.Num)
+		if faceIdx < 0 || faceIdx >= len(m.Faces) {
+			return opErr("face %d out of range (0..%d)", faceIdx, len(m.Faces)-1)
+		}
+		m.SubdivideFace(faceIdx)
+		return Value{}, nil
+
+	case "loopcut":
+		edge, _ := num(0, 0, "edge", "e")
+		cuts, _ := num(1, 1, "cuts", "n")
+		slide, _ := num(2, 0, "slide")
+		if !m.LoopCutMulti(int(edge), int(cuts), float32(slide)) {
+			return opErr("edge %d has no valid quad loop", int(edge))
+		}
+		return Value{}, nil
+
+	case "delete_face":
+		fi, _ := num(0, 0, "face", "f")
+		m.DeleteFace(int(fi))
+		return Value{}, nil
+
+	case "delete_edge":
+		ei, _ := num(0, 0, "edge", "e")
+		m.DeleteEdge(int(ei))
+		return Value{}, nil
+
+	case "dissolve_edge":
+		ei, _ := num(0, 0, "edge", "e")
+		if !m.DissolveEdge(int(ei)) {
+			return opErr("edge %d cannot be dissolved", int(ei))
+		}
+		return Value{}, nil
+
+	case "mirror":
+		axis, _ := num(0, 0, "axis")
+		threshold, _ := num(1, 0.01, "threshold", "merge")
+		m.ApplyMirror(int(axis), float32(threshold))
+		return Value{}, nil
+
+	case "solidify":
+		thickness, _ := num(0, 0.15, "thickness", "t")
+		offset, _ := num(1, -1.0, "offset")
+		m.ApplySolidify(float32(thickness), float32(offset))
+		return Value{}, nil
+
+	case "smooth":
+		angle, _ := num(0, 45.0, "angle")
+		m.CalculateAutoSmoothNormals(float32(angle))
+		return Value{}, nil
+
+	case "flat":
+		m.RecalculateNormals()
+		return Value{}, nil
+
+	case "uv_box":
+		scale, _ := num(0, 1.0, "scale")
+		m.AutoBoxUnwrap(nil, float32(scale))
+		return Value{}, nil
+
+	case "uv_planar":
+		m.AutoGeneratePlanarUVs()
+		return Value{}, nil
+
+	case "uv_pack":
+		margin, _ := num(0, 0.02, "margin")
+		m.PackIslands(float32(margin))
+		return Value{}, nil
+
+	case "uv_swatch":
+		u, _ := num(0, 0.5, "u")
+		v, _ := num(1, 0.5, "v")
+		m.CollapseToPaletteSwatch(nil, rl.Vector2{X: float32(u), Y: float32(v)})
+		return Value{}, nil
+
+	case "weld":
+		tolerance, _ := num(0, 0.001, "tolerance")
+		mesh.WeldDoubleVertices(m, float32(tolerance))
+		return Value{}, nil
+
+	case "triangulate":
+		mesh.TriangulateNgons(m)
+		return Value{}, nil
+
+	case "translate":
+		x, _ := num(0, 0, "x")
+		y, _ := num(1, 0, "y")
+		z, _ := num(2, 0, "z")
+		for i := range m.Vertices {
+			m.Vertices[i].Position.X += float32(x)
+			m.Vertices[i].Position.Y += float32(y)
+			m.Vertices[i].Position.Z += float32(z)
+		}
+		return Value{}, nil
+
+	case "rotate_mesh":
+		rx, _ := num(0, 0, "x")
+		ry, _ := num(1, 0, "y")
+		rz, _ := num(2, 0, "z")
+		rot := rl.MatrixRotateXYZ(rl.Vector3{
+			X: float32(rx) * rl.Deg2rad,
+			Y: float32(ry) * rl.Deg2rad,
+			Z: float32(rz) * rl.Deg2rad,
+		})
+		for i := range m.Vertices {
+			m.Vertices[i].Position = rl.Vector3Transform(m.Vertices[i].Position, rot)
+		}
+		m.RecalculateNormals()
+		return Value{}, nil
+
+	case "scale_mesh":
+		sx, _ := num(0, 1, "x")
+		sy, _ := num(1, 1, "y")
+		sz, _ := num(2, 1, "z")
+		for i := range m.Vertices {
+			m.Vertices[i].Position.X *= float32(sx)
+			m.Vertices[i].Position.Y *= float32(sy)
+			m.Vertices[i].Position.Z *= float32(sz)
+		}
+		m.RecalculateNormals()
+		return Value{}, nil
+
+	case "skin":
+		mode := "smooth"
+		if mv, ok := resolveArg(args, 0, "mode"); ok && mv.Kind == valStr {
+			mode = mv.Str
+		}
+		rName := ""
+		if rv, ok := resolveArg(args, 1, "rig"); ok {
+			if rv.Kind == valRig {
+				rName = rv.RigName
+			} else if rv.Kind == valStr {
+				rName = rv.Str
+			}
+		}
+		falloff, _ := num(2, 2.5, "falloff")
+		maxInf, _ := num(3, 4, "max_influences", "influences")
+		ev.pendingSkin = append(ev.pendingSkin, skinOpRequest{
+			kind: "skin", rigName: rName, mode: mode,
+			falloff: float32(falloff), maxInfluences: int(maxInf), line: line, col: col,
+		})
+		return Value{}, nil
+
+	case "attach":
+		bv, ok := resolveArg(args, 0, "bone")
+		if !ok || bv.Kind != valStr {
+			return opErr("attach requires bone: \"BoneName\"")
+		}
+		rName := ""
+		if rv, ok := resolveArg(args, 1, "rig"); ok {
+			if rv.Kind == valRig {
+				rName = rv.RigName
+			} else if rv.Kind == valStr {
+				rName = rv.Str
+			}
+		}
+		ev.pendingSkin = append(ev.pendingSkin, skinOpRequest{
+			kind: "attach", rigName: rName, boneName: bv.Str, line: line, col: col,
+		})
+		return Value{}, nil
+
+	case "weight":
+		bv, ok := resolveArg(args, 0, "bone")
+		if !ok || bv.Kind != valStr {
+			return opErr("weight requires bone: \"BoneName\"")
+		}
+		cv, ok2 := resolveArg(args, 1, "center", "at")
+		if !ok2 {
+			return opErr("weight requires center: [x, y, z]")
+		}
+		cPos, ok3 := cv.asVec3()
+		if !ok3 {
+			return opErr("weight center must be [x, y, z]")
+		}
+		rad, _ := num(2, 0.5, "radius", "r")
+		str, _ := num(3, 1.0, "strength", "amount")
+		ev.pendingSkin = append(ev.pendingSkin, skinOpRequest{
+			kind: "weight", boneName: bv.Str, center: cPos,
+			radius: float32(rad), strength: float32(str), line: line, col: col,
+		})
+		return Value{}, nil
+
+	case "smooth_weights":
+		iters, _ := num(0, 2, "iterations", "iters", "n")
+		fac, _ := num(1, 0.5, "factor", "strength")
+		ev.pendingSkin = append(ev.pendingSkin, skinOpRequest{
+			kind: "smooth_weights", iterations: int(iters), factor: float32(fac), line: line, col: col,
+		})
+		return Value{}, nil
+
+	case "prune_weights":
+		thresh, _ := num(0, 0.01, "threshold", "min")
+		ev.pendingSkin = append(ev.pendingSkin, skinOpRequest{
+			kind: "prune_weights", threshold: float32(thresh), line: line, col: col,
+		})
+		return Value{}, nil
+
+	case "normalize_weights":
+		ev.pendingSkin = append(ev.pendingSkin, skinOpRequest{
+			kind: "normalize_weights", line: line, col: col,
+		})
+		return Value{}, nil
+	}
+
+	return Value{}, fmt.Errorf("%d:%d: unknown mesh operation or function %q", line, col, name)
+}
+</file>
+
+<file path="pkg/lang/compose.go">
+package lang
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"macaron/pkg/mesh"
+
+	rl "github.com/gen2brain/raylib-go/raylib"
+)
+
+var builtinConstNames = map[string]bool{
+	"PI": true, "TAU": true, "X": true, "Y": true, "Z": true,
+}
+
+func (ev *Evaluator) allocID() int {
+	*ev.nextID++
+	return *ev.nextID
+}
+
+func (ev *Evaluator) findObjIdx(id int) int {
+	for i := range ev.res.Objects {
+		if ev.res.Objects[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func (ev *Evaluator) newSubEvaluator(baseDir, sourceFile string) *Evaluator {
+	g := newBuiltinEnv()
+	return &Evaluator{
+		baseDir:     baseDir,
+		sourceFile:  sourceFile,
+		res:         &SceneResult{SceneName: "Untitled", ShowGrid: true, Materials: make(map[string]mesh.Material)},
+		nextID:      ev.nextID,
+		global:      g,
+		curObjIdx:   -1,
+		callDepth:   ev.callDepth,
+		rigByName:   make(map[string]int),
+		curRigIdx:   -1,
+		curBoneIdx:  -1,
+		curAnimIdx:  -1,
+		curKeyIdx:   -1,
+		deps:        ev.deps,
+		importStack: ev.importStack,
+		moduleCache: ev.moduleCache,
+		slotNames:   make(map[int]string),
+	}
+}
+
+func (ev *Evaluator) resolveImportPath(rawPath string) (string, error) {
+	candidate := rawPath
+	if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(ev.baseDir, rawPath)
+	}
+	if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
+		return filepath.Abs(candidate)
+	}
+	if filepath.Ext(candidate) == "" {
+		withExt := candidate + ".mac"
+		if st, err := os.Stat(withExt); err == nil && !st.IsDir() {
+			return filepath.Abs(withExt)
+		}
+	}
+	return "", fmt.Errorf("cannot find imported file %q", rawPath)
+}
+
+func (ev *Evaluator) loadModule(rawPath string, line, col int) (*ModuleData, bool, error) {
+	absPath, err := ev.resolveImportPath(rawPath)
+	if err != nil {
+		return nil, false, fmt.Errorf("%d:%d: %v", line, col, err)
+	}
+	ev.deps[absPath] = true
+
+	if mod, ok := ev.moduleCache[absPath]; ok {
+		return mod, true, nil
+	}
+	if ev.importStack[absPath] {
+		return nil, false, fmt.Errorf("%d:%d: circular import detected: %s", line, col, absPath)
+	}
+
+	data, err := os.ReadFile(absPath)
+	if err != nil {
+		return nil, false, fmt.Errorf("%d:%d: read import %q: %v", line, col, rawPath, err)
+	}
+	tokens, err := NewLexer(string(data)).Tokenize()
+	if err != nil {
+		return nil, false, fmt.Errorf("%s:%v", absPath, err)
+	}
+	prog, err := NewParser(tokens).Parse()
+	if err != nil {
+		return nil, false, fmt.Errorf("%s:%v", absPath, err)
+	}
+
+	ev.importStack[absPath] = true
+	defer delete(ev.importStack, absPath)
+
+	sub := ev.newSubEvaluator(filepath.Dir(absPath), absPath)
+	for _, st := range prog.Stmts {
+		if _, err := sub.execStmt(st, sub.global); err != nil {
+			return nil, false, fmt.Errorf("%s:%v", absPath, err)
+		}
+	}
+
+	exports := make(map[string]Value)
+	for k, v := range sub.global.vars {
+		if builtinConstNames[k] {
+			continue
+		}
+		exports[k] = v
+	}
+	modName := strings.TrimSuffix(filepath.Base(absPath), filepath.Ext(absPath))
+	mod := &ModuleData{
+		Name:      modName,
+		Path:      absPath,
+		Exports:   exports,
+		Materials: sub.res.Materials,
+		Prefab: PrefabData{
+			Name:      modName,
+			Objects:   sub.res.Objects,
+			Rigs:      sub.res.Rigs,
+			Anims:     sub.res.Anims,
+			SlotNames: sub.slotNames,
+		},
+	}
+	ev.moduleCache[absPath] = mod
+	return mod, false, nil
+}
+
+func (ev *Evaluator) execImport(s ImportStmt, scope *env) error {
+	mod, cached, err := ev.loadModule(s.Path, s.Line, s.Col)
+	if err != nil {
+		return err
+	}
+
+	// Aliased import: expose namespace + composable prefab without modifying caller scene.
+	if s.Alias != "" {
+		scope.vars[s.Alias] = Value{Kind: valModule, Module: mod}
+		return nil
+	}
+
+	// Unaliased import: bring exports into scope; merge scene items once.
+	for k, v := range mod.Exports {
+		scope.vars[k] = v
+		if v.Kind == valRig && ev.global != nil {
+			ev.global.vars[k] = v
+		}
+	}
+	for name, mat := range mod.Materials {
+		ev.res.Materials[name] = mat
+	}
+	if !cached {
+		ev.instantiatePrefab(&mod.Prefab, ev.parentID)
+	}
+	return nil
+}
+
+func (ev *Evaluator) bindParams(kind, name string, params []string, defaults []Expr, args []boundArg, defEnv *env, line, col int) (*env, error) {
+	parent := defEnv
+	if parent == nil {
+		parent = ev.global
+	}
+	scope := newEnv(parent)
+
+	bound := make(map[string]bool, len(params))
+	posIdx := 0
+	for _, a := range args {
+		if a.Name != "" {
+			continue
+		}
+		if posIdx >= len(params) {
+			return nil, fmt.Errorf("%d:%d: too many arguments for %s %q", line, col, kind, name)
+		}
+		scope.vars[params[posIdx]] = a.Val
+		bound[params[posIdx]] = true
+		posIdx++
+	}
+	for _, a := range args {
+		if a.Name == "" {
+			continue
+		}
+		known := false
+		for _, pName := range params {
+			if pName == a.Name {
+				scope.vars[pName] = a.Val
+				bound[pName] = true
+				known = true
+				break
+			}
+		}
+		if !known {
+			return nil, fmt.Errorf("%d:%d: unknown argument %q for %s %q", line, col, a.Name, kind, name)
+		}
+	}
+	for i, pName := range params {
+		if bound[pName] {
+			continue
+		}
+		if i < len(defaults) && defaults[i] != nil {
+			dv, err := ev.evalExpr(defaults[i], scope)
+			if err != nil {
+				return nil, err
+			}
+			scope.vars[pName] = dv
+			continue
+		}
+		return nil, fmt.Errorf("%d:%d: missing argument %q for %s %q", line, col, pName, kind, name)
+	}
+	return scope, nil
+}
+
+// callComponent evaluates a parameterized component into an isolated PrefabData
+// centered at (0,0,0) in its own local coordinate system.
+func (ev *Evaluator) callComponent(compVal Value, args []boundArg, line, col int) (Value, error) {
+	comp := compVal.Comp
+	if comp == nil {
+		return Value{}, fmt.Errorf("%d:%d: invalid component value", line, col)
+	}
+	if ev.callDepth > 64 {
+		return Value{}, fmt.Errorf("%d:%d: max recursion depth exceeded in component %q", line, col, comp.Name)
+	}
+	ev.callDepth++
+	defer func() { ev.callDepth-- }()
+
+	compScope, err := ev.bindParams("component", comp.Name, comp.Params, comp.ParamDefaults, args, compVal.Env, line, col)
+	if err != nil {
+		return Value{}, err
+	}
+
+	sub := ev.newSubEvaluator(ev.baseDir, ev.sourceFile)
+	// Preserve caller's scene materials map for name-based material lookups inside the component.
+	for k, v := range ev.res.Materials {
+		sub.res.Materials[k] = v
+	}
+	if _, err := sub.execBlock(comp.Body, compScope); err != nil {
+		return Value{}, err
+	}
+
+	return Value{
+		Kind: valPrefab,
+		Prefab: &PrefabData{
+			Name:      comp.Name,
+			Objects:   sub.res.Objects,
+			Rigs:      sub.res.Rigs,
+			Anims:     sub.res.Anims,
+			SlotNames: sub.slotNames,
+		},
+	}, nil
+}
+
+// instantiatePrefab clones a prefab's objects, rigs, anims, and slot markers
+// as children of parentID, remapping all IDs to avoid collisions.
+func (ev *Evaluator) instantiatePrefab(pf *PrefabData, parentID int) {
+	if pf == nil {
+		return
+	}
+	// Merge rigs and animations (deduplicated by rig name).
+	for _, r := range pf.Rigs {
+		if _, exists := ev.rigByName[r.Name]; !exists {
+			ev.res.Rigs = append(ev.res.Rigs, r)
+			ev.rigByName[r.Name] = len(ev.res.Rigs) - 1
+			if ev.global != nil {
+				ev.global.vars[r.Name] = Value{Kind: valRig, RigName: r.Name}
+			}
+		}
+	}
+	for _, a := range pf.Anims {
+		ev.res.Anims = append(ev.res.Anims, a)
+	}
+
+	idMap := make(map[int]int, len(pf.Objects))
+	for _, orig := range pf.Objects {
+		idMap[orig.ID] = ev.allocID()
+	}
+	for _, orig := range pf.Objects {
+		cp := cloneObject(orig)
+		cp.ID = idMap[orig.ID]
+		if orig.ParentID <= 0 {
+			cp.ParentID = parentID
+		} else if mapped, ok := idMap[orig.ParentID]; ok {
+			cp.ParentID = mapped
+		} else {
+			cp.ParentID = parentID
+		}
+		ev.res.Objects = append(ev.res.Objects, cp)
+		if slotName, ok := pf.SlotNames[orig.ID]; ok {
+			ev.slotNames[cp.ID] = slotName
+		}
+	}
+}
+
+func (ev *Evaluator) execSlot(s SlotStmt, scope *env) (*returnSignal, error) {
+	nv, err := ev.evalExpr(s.Name, scope)
+	if err != nil {
+		return nil, err
+	}
+	name := nv.Stringify()
+	slotObj := mesh.Object{
+		ID:         ev.allocID(),
+		Name:       name,
+		ParentID:   ev.parentID,
+		Scale:      rl.Vector3{X: 1, Y: 1, Z: 1},
+		Visible:    true,
+		Selectable: true,
+		Material: mesh.Material{
+			Color:     [4]float32{0.82, 0.82, 0.84, 1.0},
+			Roughness: 0.4,
+			Metallic:  0.1,
+			Opacity:   1.0,
+		},
+		IsDirty: true,
+	}
+	ev.res.Objects = append(ev.res.Objects, slotObj)
+	ev.slotNames[slotObj.ID] = name
+
+	prevObjIdx := ev.curObjIdx
+	prevParent := ev.parentID
+	prevPending := ev.pendingSkin
+	ev.curObjIdx = len(ev.res.Objects) - 1
+	ev.parentID = slotObj.ID
+	ev.pendingSkin = nil
+
+	sig, err := ev.execBlock(s.Body, newEnv(scope))
+
+	ev.curObjIdx = prevObjIdx
+	ev.parentID = prevParent
+	ev.pendingSkin = prevPending
+	return sig, err
+}
+
+func (ev *Evaluator) collectDescendants(rootID int) map[int]bool {
+	out := make(map[int]bool)
+	queue := []int{rootID}
+	for len(queue) > 0 {
+		pid := queue[0]
+		queue = queue[1:]
+		for i := range ev.res.Objects {
+			o := &ev.res.Objects[i]
+			if o.ParentID == pid && !out[o.ID] {
+				out[o.ID] = true
+				queue = append(queue, o.ID)
+			}
+		}
+	}
+	return out
+}
+
+func (ev *Evaluator) findReplaceTarget(rootID int, target string) int {
+	if strings.Contains(target, ".") {
+		parts := strings.Split(target, ".")
+		curParent := rootID
+		for _, part := range parts {
+			nextID := ev.findDirectChildOrSlot(curParent, part)
+			if nextID <= 0 {
+				return -1
+			}
+			curParent = nextID
+		}
+		return curParent
+	}
+
+	// 1. Direct child slot, 2. Direct child object
+	if id := ev.findDirectChildOrSlot(rootID, target); id > 0 {
+		return id
+	}
+
+	// 3. Descendant slot, 4. Descendant object (breadth-first)
+	queue := []int{rootID}
+	firstObjMatch := -1
+	for len(queue) > 0 {
+		pid := queue[0]
+		queue = queue[1:]
+		for i := range ev.res.Objects {
+			o := &ev.res.Objects[i]
+			if o.ParentID != pid {
+				continue
+			}
+			if ev.slotNames[o.ID] == target {
+				return o.ID
+			}
+			if firstObjMatch < 0 && o.Name == target {
+				firstObjMatch = o.ID
+			}
+			queue = append(queue, o.ID)
+		}
+	}
+	return firstObjMatch
+}
+
+func (ev *Evaluator) findDirectChildOrSlot(parentID int, name string) int {
+	for i := range ev.res.Objects {
+		o := &ev.res.Objects[i]
+		if o.ParentID == parentID && ev.slotNames[o.ID] == name {
+			return o.ID
+		}
+	}
+	for i := range ev.res.Objects {
+		o := &ev.res.Objects[i]
+		if o.ParentID == parentID && o.Name == name {
+			return o.ID
+		}
+	}
+	return -1
+}
+
+func (ev *Evaluator) removeDescendants(anchorID int) {
+	toRemove := ev.collectDescendants(anchorID)
+	if len(toRemove) == 0 {
+		return
+	}
+	kept := ev.res.Objects[:0]
+	for _, o := range ev.res.Objects {
+		if toRemove[o.ID] {
+			delete(ev.slotNames, o.ID)
+			continue
+		}
+		kept = append(kept, o)
+	}
+	ev.res.Objects = kept
+}
+
+func (ev *Evaluator) execReplace(s ReplaceStmt, scope *env) (*returnSignal, error) {
+	tv, err := ev.evalExpr(s.Target, scope)
+	if err != nil {
+		return nil, err
+	}
+	targetName := tv.Stringify()
+
+	anchorID := ev.findReplaceTarget(ev.parentID, targetName)
+	if anchorID <= 0 {
+		return nil, fmt.Errorf("%d:%d: replace: target slot or child %q not found", s.Line, s.Col, targetName)
+	}
+
+	// Preserve anchor node's local coordinate frame; remove its old mesh & children.
+	ev.removeDescendants(anchorID)
+	if aIdx := ev.findObjIdx(anchorID); aIdx >= 0 {
+		ev.res.Objects[aIdx].Mesh = mesh.Data{}
+		ev.res.Objects[aIdx].DerivedMesh = mesh.Data{}
+		ev.res.Objects[aIdx].SkinnedMesh = mesh.Data{}
+		ev.res.Objects[aIdx].HasSkinnedPose = false
+		ev.res.Objects[aIdx].RigName = ""
+		ev.res.Objects[aIdx].AttachedBone = ""
+		ev.res.Objects[aIdx].IsDirty = true
+	}
+
+	// Keep curObjIdx valid for the enclosing object after compaction.
+	if ev.parentID > 0 {
+		ev.curObjIdx = ev.findObjIdx(ev.parentID)
+	}
+
+	if s.Val == nil && len(s.Body) == 0 {
+		return nil, nil
+	}
+
+	// Create a replacement child rooted at the anchor's local (0,0,0).
+	repName := targetName
+	if idx := strings.LastIndex(repName, "."); idx >= 0 {
+		repName = repName[idx+1:]
+	}
+	var data mesh.Data
+	var prefab *PrefabData
+	if s.Val != nil {
+		mv, err := ev.evalExpr(s.Val, scope)
+		if err != nil {
+			return nil, err
+		}
+		switch mv.Kind {
+		case valMesh:
+			data = cloneMeshData(mv.Mesh)
+		case valPrefab:
+			prefab = mv.Prefab
+		case valModule:
+			if mv.Module != nil {
+				prefab = &mv.Module.Prefab
+			}
+		default:
+			return nil, fmt.Errorf("%d:%d: replace %q value must be a mesh, component instance, or module", s.Line, s.Col, targetName)
+		}
+	}
+
+	repObj := mesh.Object{
+		ID:         ev.allocID(),
+		Name:       repName,
+		ParentID:   anchorID,
+		Scale:      rl.Vector3{X: 1, Y: 1, Z: 1},
+		Visible:    true,
+		Selectable: true,
+		Mesh:       data,
+		Material: mesh.Material{
+			Color:     [4]float32{0.82, 0.82, 0.84, 1.0},
+			Roughness: 0.4,
+			Metallic:  0.1,
+			Opacity:   1.0,
+		},
+		IsDirty: true,
+	}
+	ev.res.Objects = append(ev.res.Objects, repObj)
+	if prefab != nil {
+		ev.instantiatePrefab(prefab, repObj.ID)
+	}
+
+	prevObjIdx := ev.curObjIdx
+	prevParent := ev.parentID
+	prevPending := ev.pendingSkin
+	ev.curObjIdx = ev.findObjIdx(repObj.ID)
+	ev.parentID = repObj.ID
+	ev.pendingSkin = nil
+
+	sig, err := ev.execBlock(s.Body, newEnv(scope))
+	if err == nil {
+		if rIdx := ev.findObjIdx(repObj.ID); rIdx >= 0 {
+			err = ev.finalizeObject(&ev.res.Objects[rIdx], s.Line, s.Col)
+		}
+	}
+
+	ev.curObjIdx = prevObjIdx
+	ev.parentID = prevParent
+	ev.pendingSkin = prevPending
+	if ev.parentID > 0 {
+		ev.curObjIdx = ev.findObjIdx(ev.parentID)
+	}
+	return sig, err
+}
+</file>
+
+<file path="pkg/lang/compose_test.go">
+package lang
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestComponentRelativeCoordinatesAndReplace(t *testing.T) {
+	src := `
+component Wheel(radius = 0.4, width = 0.2, rim_color = #cccccc) {
+    child "Tire" = cylinder(radius, width, segments: 12) {
+        rot: [0, 0, 90]
+    }
+    child "Rim" = cylinder(radius * 0.5, width + 0.02, segments: 8) {
+        rot: [0, 0, 90]
+        color: rim_color
+    }
+    slot "hubcap" {
+        at: [0.1, 0, 0]
+        child "DefaultCap" = sphere(0.08, rings: 4, segments: 6) {}
+    }
+}
+
+component StarCap(color = #ffd84d) {
+    child "Star" = cone(0.09, 0.05, segments: 5) {
+        color: color
+    }
+}
+
+component Car(wheel_type = Wheel, wheel_r = 0.45) {
+    child "Body" = box(1.8, 0.5, 3.2) {
+        at: [0, 0.6, 0]
+    }
+    obj "FL" = wheel_type(radius: wheel_r) {
+        at: [-0.95, wheel_r, 1.1]
+    }
+    obj "FR" = wheel_type(radius: wheel_r, rim_color: #3be8ff) {
+        at: [0.95, wheel_r, 1.1]
+    }
+    slot "roof" {
+        at: [0, 0.9, 0]
+        child "DefaultCabin" = box(1.2, 0.5, 1.2) {}
+    }
+}
+
+let custom_car = Car(wheel_r: 0.5)
+
+obj "HeroCar" = custom_car {
+    at: [5, 0, -2]
+    replace "roof" = box(1.4, 0.25, 1.6) {
+        at: [0, 0.125, 0]
+        color: #ff4400
+    }
+    replace "FL.hubcap" = StarCap(color: #00ffcc)
+    replace "FR.hubcap" {}
+}
+`
+	res, err := Compile(src)
+	if err != nil {
+		t.Fatalf("Compile failed: %v", err)
+	}
+
+	byName := make(map[string]int)
+	for i := range res.Objects {
+		byName[res.Objects[i].Name] = i
+	}
+	if _, ok := byName["DefaultCabin"]; ok {
+		t.Fatal("DefaultCabin should have been removed by replace \"roof\"")
+	}
+	if _, ok := byName["Star"]; !ok {
+		t.Fatal("Star from replaced FL.hubcap should exist")
+	}
+	if _, ok := byName["HeroCar"]; !ok {
+		t.Fatal("root HeroCar object missing")
+	}
+	hero := res.Objects[byName["HeroCar"]]
+	if hero.Position.X != 5 || hero.Position.Z != -2 {
+		t.Fatalf("unexpected HeroCar transform: %+v", hero.Position)
+	}
+	// Verify Star inherits relative coordinates through hubcap -> FL -> HeroCar.
+	star := res.Objects[byName["Star"]]
+	worldPos := star.TransformPointWorld(star.Mesh.Vertices[0].Position, res.Objects)
+	if worldPos.X > 4.5 || worldPos.X < 3.8 {
+		t.Fatalf("expected Star world X near 4.15 (HeroCar 5 + FL -0.95 + hubcap 0.1), got %v", worldPos)
+	}
+	// Ensure no duplicate DefaultCap objects survived both replaces.
+	for _, o := range res.Objects {
+		if o.Name == "DefaultCap" {
+			t.Fatalf("DefaultCap should have been replaced/cleared on both wheels")
+		}
+	}
+}
+
+func TestMultiFileImportsAndDependencies(t *testing.T) {
+	dir := t.TempDir()
+	matsDir := filepath.Join(dir, "mats")
+	partsDir := filepath.Join(dir, "parts")
+	if err := os.MkdirAll(matsDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(partsDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	paletteSrc := `
+mat steel {
+    color: #b0c0d0
+    metallic: 0.85
+}
+let unit = 1.0
+`
+	if err := os.WriteFile(filepath.Join(matsDir, "palette.mac"), []byte(paletteSrc), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	bladeSrc := `
+import "../mats/palette.mac"
+
+component Blade(len = 1.5) {
+    child "Edge" = box(0.1, len, 0.03) {
+        at: [0, len / 2, 0]
+        material: steel
+    }
+}
+
+obj "DefaultBlade" = Blade(len: unit) {}
+`
+	if err := os.WriteFile(filepath.Join(partsDir, "blade.mac"), []byte(bladeSrc), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	mainSrc := `
+import "mats/palette.mac"
+import "parts/blade.mac" as blade
+
+obj "SwordA" = blade.Blade(len: 2.0) {
+    at: [-1, 0, 0]
+}
+
+obj "SwordB" = blade {
+    at: [1, 0, 0]
+}
+`
+	mainPath := filepath.Join(dir, "scene.mac")
+	if err := os.WriteFile(mainPath, []byte(mainSrc), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := CompileFile(mainPath)
+	if err != nil {
+		t.Fatalf("CompileFile failed: %v", err)
+	}
+	if len(res.Dependencies) != 2 {
+		t.Fatalf("expected 2 dependencies (blade.mac, palette.mac), got %v", res.Dependencies)
+	}
+	hasSwordA, hasSwordB, hasEdge, hasDefault := false, false, false, false
+	for _, o := range res.Objects {
+		switch o.Name {
+		case "SwordA":
+			hasSwordA = true
+		case "SwordB":
+			hasSwordB = true
+		case "Edge":
+			hasEdge = true
+		case "DefaultBlade":
+			hasDefault = true
+		}
+	}
+	if !hasSwordA || !hasSwordB || !hasEdge || !hasDefault {
+		t.Fatalf("missing expected composed objects: A=%v B=%v Edge=%v Default=%v", hasSwordA, hasSwordB, hasEdge, hasDefault)
+	}
+}
+
+func TestCircularImportDetected(t *testing.T) {
+	dir := t.TempDir()
+	aPath := filepath.Join(dir, "a.mac")
+	bPath := filepath.Join(dir, "b.mac")
+	if err := os.WriteFile(aPath, []byte(`import "b.mac"`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bPath, []byte(`import "a.mac"`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := CompileFile(aPath)
+	if err == nil || !strings.Contains(err.Error(), "circular import") {
+		t.Fatalf("expected circular import error, got %v", err)
+	}
+}
+
+func TestReplaceNamedNonSlotChild(t *testing.T) {
+	src := `
+component Lamp() {
+    child "Base" = cylinder(0.3, 0.1, segments: 10) { at: [0, 0.05, 0] }
+    child "Shade" = cone(0.4, 0.5, segments: 10) { at: [0, 1.0, 0] }
+}
+
+obj "DeskLamp" = Lamp() {
+    replace "Shade" = sphere(0.25, rings: 8, segments: 12) {
+        color: #ffee88
+    }
+}
+`
+	res, err := Compile(src)
+	if err != nil {
+		t.Fatalf("Compile failed: %v", err)
+	}
+	shadeCount := 0
+	for _, o := range res.Objects {
+		if o.Name == "Shade" {
+			shadeCount++
+			if len(o.Mesh.Vertices) > 0 && o.Material.Color[2] < 0.5 {
+				t.Fatalf("replacement Shade did not keep color: %+v", o.Material.Color)
+			}
+		}
+	}
+	// Anchor (empty) + replacement sphere child.
+	if shadeCount != 2 {
+		t.Fatalf("expected anchor + replacement named Shade, got %d", shadeCount)
+	}
+}
+</file>
+
+<file path="pkg/lang/highlight_test.go">
+package lang
+
+import "testing"
+
+func TestHighlightLineTokens(t *testing.T) {
+	line := `obj "Base" = box(2, 1.5, 2) { color: #ff8800, smooth(angle: 45) } // ok`
+	spans, inBlock := HighlightLine(line, false)
+	if inBlock {
+		t.Fatal("line should not end inside a block comment")
+	}
+	runes := []rune(line)
+	spanText := func(sp HighlightSpan) string { return string(runes[sp.Start:sp.End]) }
+
+	want := map[string]HighlightKind{
+		"obj":     HLKeyword,
+		`"Base"`:  HLString,
+		"box":     HLPrimitive,
+		"color":   HLProperty,
+		"#ff8800": HLColor,
+		"smooth":  HLMeshOp,
+		"angle":   HLProperty,
+		"1.5":     HLNumber,
+		"// ok":   HLComment,
+	}
+	got := make(map[string]HighlightKind)
+	var colorFound bool
+	for _, sp := range spans {
+		txt := spanText(sp)
+		got[txt] = sp.Kind
+		if txt == "#ff8800" && sp.HasColor && sp.Color[0] == 1 && sp.Color[2] == 0 {
+			colorFound = true
+		}
+	}
+	for tok, wantKind := range want {
+		if got[tok] != wantKind {
+			t.Errorf("token %q: got kind %v, want %v", tok, got[tok], wantKind)
+		}
+	}
+	if !colorFound {
+		t.Errorf("expected parsed RGBA color for #ff8800")
+	}
+}
+
+func TestHighlightMultilineBlockComment(t *testing.T) {
+	lines := []string{
+		"let a = 1 /* start",
+		"still inside comment",
+		"end */ let b = 2",
+	}
+	all := HighlightLines(lines)
+	if len(all) != 3 {
+		t.Fatalf("expected 3 highlighted lines, got %d", len(all))
+	}
+	if got := all[1][0].Kind; got != HLComment {
+		t.Fatalf("line 2 should be block comment, got %v", got)
+	}
+	last := all[2][len(all[2])-1]
+	if last.Kind != HLNumber {
+		t.Fatalf("token after closing block comment should be HLNumber, got %v", last.Kind)
+	}
+}
+
+func TestHighlightRangeAndIncompleteInput(t *testing.T) {
+	spans, _ := HighlightLine("for i in 0..8 { let s = \"unterminated\\n", false)
+	var hasRange, hasEsc bool
+	for _, sp := range spans {
+		if sp.Kind == HLRange {
+			hasRange = true
+		}
+		if sp.Kind == HLEscape {
+			hasEsc = true
+		}
+	}
+	if !hasRange {
+		t.Error("expected HLRange for '..'")
+	}
+	if !hasEsc {
+		t.Error("expected HLEscape for '\\n' inside unterminated string")
+	}
+
+	// Contextual keyword used as property key.
+	pSpans, _ := HighlightLine("rig: HeroRig", false)
+	if len(pSpans) == 0 || pSpans[0].Kind != HLProperty {
+		t.Errorf("expected 'rig' before ':' to be HLProperty, got %+v", pSpans)
+	}
+}
+</file>
+
+<file path="cmd/macaron/main.go">
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"macaron/pkg/io"
+	"macaron/pkg/lang"
+	"macaron/pkg/mesh"
+	"macaron/pkg/project"
+)
+
+func usage() {
+	fmt.Print(`macaron — programmatic 3D creation engine
+
+Usage:
+  macaron init <name>              Create a new project (macaron.json + scene.mac)
+  macaron check [file|dir|dev]     Validate a .mac scene and print mesh statistics
+  macaron build [file|dir|dev]     Compile a .mac scene to OBJ, GLB, or glTF
+  macaron watch [file|dir|dev]     Rebuild automatically whenever the scene or any imported file changes
+  macaron view  [file|dir|dev]     Launch the live-preview viewer (macaron-view)
+  macaron code  [file|dir|dev]     Launch the custom .mac code editor (macaron-code)
+  macaron status [path|dev]        Show project manifest and script information
+  macaron doctor [path|dev]        Validate project layout
+  macaron dev                      Show status for the playground/ project
+
+Build options:
+  macaron build scene.mac -o out.obj
+  macaron build . --glb          Export a game-ready .glb
+  macaron build . --gltf         Export an embedded .gltf
+  macaron watch . --glb -o ../my_game/assets/hero.glb
+
+Watch options:
+  macaron watch <scene> [--glb|--gltf|--obj] [-o output]
+
+Examples:
+  macaron init watchtower
+  cd watchtower && code scene.mac
+  macaron-view .
+  macaron check .
+  macaron build .
+`)
+}
+
+func resolveScriptAndProject(arg string) (string, *project.Project) {
+	if arg == "" {
+		arg = "."
+	}
+	resolved := project.ResolveDir(arg)
+	if st, err := os.Stat(resolved); err == nil && !st.IsDir() {
+		dir := filepath.Dir(resolved)
+		p, perr := project.Load(dir)
+		if perr != nil {
+			m := project.DefaultManifest(filepath.Base(dir))
+			p = &project.Project{Root: dir, Manifest: m, MeshPath: filepath.Join(dir, m.Mesh)}
+		}
+		return resolved, p
+	}
+
+	p, perr := project.Load(resolved)
+	if perr != nil {
+		m := project.DefaultManifest(filepath.Base(resolved))
+		p = &project.Project{Root: resolved, Manifest: m, MeshPath: filepath.Join(resolved, m.Mesh)}
+	}
+	scriptName := p.Manifest.Script
+	if scriptName == "" {
+		scriptName = "scene.mac"
+	}
+	return filepath.Join(p.Root, scriptName), p
+}
+
+func compileScript(path string) (*lang.SceneResult, error) {
+	res, err := lang.CompileFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return res, nil
+}
+
+func stats(res *lang.SceneResult) (verts, faces int) {
+	for _, o := range res.Objects {
+		verts += len(o.Mesh.Vertices)
+		faces += len(o.Mesh.Faces)
+	}
+	return verts, faces
+}
+
+// exportCompiledScene writes a compiled scene to outPath, selecting the
+// exporter from the output file extension. Shared by `build` and `watch`.
+func exportCompiledScene(outPath string, res *lang.SceneResult, assetRoot string) error {
+	if err := os.MkdirAll(filepath.Dir(outPath), 0755); err != nil {
+		return fmt.Errorf("create output directory: %w", err)
+	}
+	switch strings.ToLower(filepath.Ext(outPath)) {
+	case ".glb":
+		return io.ExportGLB(outPath, res.Objects, res.Rigs, res.Anims, assetRoot)
+	case ".gltf":
+		return io.ExportGLTF(outPath, res.Objects, res.Rigs, res.Anims, assetRoot)
+	default:
+		return io.ExportOBJ(outPath, res.Objects)
+	}
+}
+
+type watchFileStat struct {
+	mod    time.Time
+	size   int64
+	exists bool
+}
+
+func statWatchFile(path string) watchFileStat {
+	st, err := os.Stat(path)
+	if err != nil {
+		return watchFileStat{}
+	}
+	return watchFileStat{mod: st.ModTime(), size: st.Size(), exists: true}
+}
+
+// runWatchLoop polls the scene script and every transitively imported file for
+// changes, re-exporting on save. It deliberately mirrors macaron-view's
+// lightweight 150ms os.Stat polling so it stays dependency-free and works on
+// every platform.
+func runWatchLoop(scriptPath string, proj *project.Project, outPath string) {
+	var scriptStat watchFileStat
+	trackedDeps := []string{}
+	depStats := make(map[string]watchFileStat)
+	fmt.Printf("Watching %s -> %s (Ctrl+C to stop)\n", scriptPath, outPath)
+
+	for {
+		curScript := statWatchFile(scriptPath)
+		changed := curScript != scriptStat
+		if !changed {
+			for _, dep := range trackedDeps {
+				cur := statWatchFile(dep)
+				if prev, ok := depStats[dep]; !ok || prev != cur {
+					changed = true
+					break
+				}
+			}
+		}
+
+		if changed {
+			scriptStat = curScript
+			for _, dep := range trackedDeps {
+				depStats[dep] = statWatchFile(dep)
+			}
+			if curScript.exists {
+				start := time.Now()
+				res, cerr := compileScript(scriptPath)
+				if cerr != nil {
+					fmt.Fprintf(os.Stderr, "[watch] compile error: %v\n", cerr)
+				} else if eerr := exportCompiledScene(outPath, res, proj.Root); eerr != nil {
+					fmt.Fprintf(os.Stderr, "[watch] export error: %v\n", eerr)
+				} else {
+					verts, faces := stats(res)
+					fmt.Printf("[watch] built %s (%d objs, %d verts, %d faces) in %.1fms\n",
+						outPath, len(res.Objects), verts, faces, float64(time.Since(start).Microseconds())/1000.0)
+					trackedDeps = res.Dependencies
+					depStats = make(map[string]watchFileStat, len(trackedDeps))
+					for _, dep := range trackedDeps {
+						depStats[dep] = statWatchFile(dep)
+					}
+				}
+			}
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+}
+
+func launchSibling(name string, args []string) error {
+	if exe, err := os.Executable(); err == nil {
+		sibling := filepath.Join(filepath.Dir(exe), name)
+		if _, err := os.Stat(sibling); err == nil {
+			name = sibling
+		}
+	}
+	cmd := exec.Command(name, args...)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
+}
+
+func launchViewer(args []string) error {
+	return launchSibling("macaron-view", args)
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(1)
+	}
+
+	switch os.Args[1] {
+	case "init":
+		if len(os.Args) < 3 {
+			fmt.Fprintln(os.Stderr, "missing project name: macaron init <name>")
+			os.Exit(1)
+		}
+		name := os.Args[2]
+		dir := name
+		if name == "." || name == "./" {
+			cwd, err := os.Getwd()
+			if err == nil {
+				dir = cwd
+				name = filepath.Base(cwd)
+			}
+		} else if filepath.IsAbs(name) || filepath.Ext(name) != "" || strings.ContainsRune(name, filepath.Separator) {
+			dir = name
+			name = filepath.Base(filepath.Clean(name))
+		}
+		p, err := project.Init(dir, name)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "init failed:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("Created Macaron project at %s\n", p.Root)
+		fmt.Println("  macaron.json")
+		fmt.Println("  scene.mac       (edit this in VS Code)")
+		fmt.Println("  textures/  references/  .macaron/")
+		fmt.Printf("\nNext:\n  code %s\n  macaron-view %s\n", filepath.Join(dir, "scene.mac"), dir)
+
+	case "check":
+		target := "."
+		if len(os.Args) >= 3 {
+			target = os.Args[2]
+		}
+		scriptPath, _ := resolveScriptAndProject(target)
+		res, err := compileScript(scriptPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		verts, faces := stats(res)
+		totalBones := 0
+		for _, r := range res.Rigs {
+			totalBones += len(r.Bones)
+			for _, issue := range r.Validate() {
+				fmt.Fprintln(os.Stderr, "warning:", issue)
+			}
+		}
+		for _, issue := range mesh.ValidateRigBindings(res.Objects, res.Rigs) {
+			fmt.Fprintln(os.Stderr, "warning:", issue)
+		}
+		fmt.Printf("OK %s — scene %q: %d objects, %d verts, %d faces, %d rigs (%d bones), %d anims\n",
+			scriptPath, res.SceneName, len(res.Objects), verts, faces, len(res.Rigs), totalBones, len(res.Anims))
+
+	case "build":
+		target := "."
+		outOverride := ""
+		formatOverride := ""
+		for i := 2; i < len(os.Args); i++ {
+			switch os.Args[i] {
+			case "-o", "--output":
+				if i+1 >= len(os.Args) {
+					fmt.Fprintln(os.Stderr, "missing path after", os.Args[i])
+					os.Exit(1)
+				}
+				outOverride = os.Args[i+1]
+				i++
+			case "--glb":
+				formatOverride = ".glb"
+			case "--gltf":
+				formatOverride = ".gltf"
+			case "--obj":
+				formatOverride = ".obj"
+			default:
+				if !strings.HasPrefix(os.Args[i], "-") {
+					target = os.Args[i]
+				}
+			}
+		}
+		scriptPath, proj := resolveScriptAndProject(target)
+		res, err := compileScript(scriptPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		outPath := proj.MeshPath
+		if outOverride != "" {
+			outPath = outOverride
+		}
+		if formatOverride != "" {
+			ext := filepath.Ext(outPath)
+			if ext == "" {
+				outPath += formatOverride
+			} else {
+				outPath = strings.TrimSuffix(outPath, ext) + formatOverride
+			}
+		}
+		if err := exportCompiledScene(outPath, res, proj.Root); err != nil {
+			fmt.Fprintln(os.Stderr, "export failed:", err)
+			os.Exit(1)
+		}
+		verts, faces := stats(res)
+		fmt.Printf("Built %s — scene %q: %d objects, %d verts, %d faces\n",
+			outPath, res.SceneName, len(res.Objects), verts, faces)
+
+	case "watch":
+		target := "."
+		outPath := ""
+		formatOverride := ".glb"
+		for i := 2; i < len(os.Args); i++ {
+			switch os.Args[i] {
+			case "-o", "--output":
+				if i+1 < len(os.Args) {
+					outPath = os.Args[i+1]
+					i++
+				}
+			case "--glb":
+				formatOverride = ".glb"
+			case "--gltf":
+				formatOverride = ".gltf"
+			case "--obj":
+				formatOverride = ".obj"
+			default:
+				if !strings.HasPrefix(os.Args[i], "-") {
+					target = os.Args[i]
+				}
+			}
+		}
+		scriptPath, proj := resolveScriptAndProject(target)
+		if outPath == "" {
+			base := strings.TrimSuffix(proj.Manifest.Mesh, filepath.Ext(proj.Manifest.Mesh))
+			if base == "" {
+				base = proj.Manifest.Name
+			}
+			outPath = filepath.Join(proj.Root, base+formatOverride)
+		} else if filepath.Ext(outPath) == "" {
+			outPath += formatOverride
+		}
+		runWatchLoop(scriptPath, proj, outPath)
+
+	case "view":
+		if err := launchViewer(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "failed to launch macaron-view:", err)
+			os.Exit(1)
+		}
+
+	case "code":
+		if err := launchSibling("macaron-code", os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "failed to launch macaron-code:", err)
+			os.Exit(1)
+		}
+
+	case "status":
+		dir := "."
+		if len(os.Args) >= 3 {
+			dir = project.ResolveDir(os.Args[2])
+		}
+		p, err := project.Load(dir)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "not a macaron project:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("Project: %s (%s)\n", p.Manifest.Name, p.Root)
+		fmt.Printf("Script:  %s\n", p.Manifest.Script)
+		fmt.Printf("Mesh:    %s\n", p.Manifest.Mesh)
+		if st, err := os.Stat(filepath.Join(p.Root, p.Manifest.Script)); err == nil {
+			fmt.Printf("Scene:   %d bytes\n", st.Size())
+		} else {
+			fmt.Println("Scene:   missing")
+		}
+
+	case "doctor":
+		dir := "."
+		if len(os.Args) >= 3 {
+			dir = project.ResolveDir(os.Args[2])
+		}
+		p, err := project.Load(dir)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "doctor: not a macaron project")
+			os.Exit(1)
+		}
+		ok := true
+		fmt.Println("✓ macaron.json")
+		scriptPath := filepath.Join(p.Root, p.Manifest.Script)
+		if _, err := os.Stat(scriptPath); err != nil {
+			fmt.Println("✗ scene script missing:", p.Manifest.Script)
+			ok = false
+		} else {
+			res, err := compileScript(scriptPath)
+			if err != nil {
+				fmt.Println("✗ compile failed:", err)
+				ok = false
+			} else {
+				verts, faces := stats(res)
+				fmt.Printf("✓ %s (%d objects, %d verts, %d faces)\n", p.Manifest.Script, len(res.Objects), verts, faces)
+			}
+		}
+		if _, err := os.Stat(p.MeshPath); err != nil {
+			fmt.Println("· mesh.obj not built yet (run: macaron build)")
+		} else {
+			fmt.Println("✓", p.Manifest.Mesh)
+		}
+		if ok {
+			fmt.Println("doctor: ok")
+		}
+
+	case "dev":
+		dir := project.DevDir()
+		p, err := project.Load(dir)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "dev: playground not found at", dir, "-", err)
+			fmt.Fprintln(os.Stderr, "run: macaron init playground")
+			os.Exit(1)
+		}
+		fmt.Printf("Project: %s (%s) [dev]\n", p.Manifest.Name, p.Root)
+		fmt.Printf("Script:  %s\n", p.Manifest.Script)
+		fmt.Printf("Mesh:    %s\n", p.Manifest.Mesh)
+
+	default:
+		usage()
+		os.Exit(1)
+	}
+}
+</file>
+
+<file path="cmd/macaron-view/types.go">
+package main
+
+import (
+	"time"
+
+	"macaron/pkg/engine"
+)
+
+type fileStat struct {
+	mod  time.Time
+	size int64
+}
+
+// ViewerTool is the lean, live-preview front end for compiled .mac scenes.
+// It never edits geometry; the script is the single source of truth.
+type ViewerTool struct {
+	ScriptOverride string
+	ScriptPath     string
+
+	// Live file watch / compile state.
+	LastModTime  time.Time
+	LastSize     int64
+	Dependencies []string
+	DepStats     map[string]fileStat
+	PollTimer    float32
+	CompileError string
+	CompileCount int
+	LastBuildMs  float64
+	SceneName    string
+
+	// Viewer panels. All can be hidden for a clean zen viewport.
+	ShowOutliner  bool
+	ShowInspector bool
+	ShowCodeRef   bool
+	ZenSaved      bool
+	SavedOutliner bool
+	SavedInsp     bool
+	SavedCodeRef  bool
+
+	ShowIndexProbe bool
+	ShowNormals    bool
+	ShadingIdx     int
+
+	HoveredEdge int
+	HoveredVert int
+
+	// Skeleton and animation playback state.
+	ShowBones     bool
+	ActiveAnimIdx int // -1 = Bind Pose
+	Playing       bool
+	AnimTime      float32
+	PlaybackSpeed float32
+	LoopAnim      bool
+	SelectedRig   int
+	SelectedBone  int
+
+	BannerMsg   string
+	BannerTimer float32
+}
+
+func (v *ViewerTool) Name() string        { return "Macaron View" }
+func (v *ViewerTool) Description() string { return "Live-preview viewer for programmatic 3D scenes" }
+
+func (v *ViewerTool) Shortcuts() []engine.ShortcutHelp {
+	return []engine.ShortcutHelp{
+		{Key: "F5", Description: "Force reload the .mac scene"},
+		{Key: "Z", Description: "Cycle shading (Shaded / Wireframe / X-Ray)"},
+		{Key: "I", Description: "Toggle face/edge/vertex index probe"},
+		{Key: "N", Description: "Toggle vertex normal rays"},
+		{Key: "G", Description: "Toggle viewport grid"},
+		{Key: "F", Description: "Focus camera on the selected object"},
+		{Key: "B", Description: "Toggle skeleton bones overlay"},
+		{Key: "Space", Description: "Play / Pause active animation"},
+		{Key: "[ / ]", Description: "Cycle animation clips"},
+		{Key: "Tab", Description: "Toggle Zen mode (hide or show panels)"},
+		{Key: "Ctrl + S", Description: "Export the scene to the manifest mesh path"},
+		{Key: "LMB (Viewport)", Description: "Select an object to inspect"},
+	}
+}
+</file>
+
+<file path="cmd/macaron-view/update.go">
+package main
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/AllenDang/cimgui-go/imgui"
+	rl "github.com/gen2brain/raylib-go/raylib"
+
+	"macaron/pkg/engine"
+	"macaron/pkg/io"
+	"macaron/pkg/lang"
+	"macaron/pkg/mesh"
+)
+
+func (v *ViewerTool) Init(ctx *engine.Context) error {
+	v.ShowOutliner = true
+	v.ShowInspector = true
+	v.ShowCodeRef = false
+	v.ShowIndexProbe = true
+	v.HoveredEdge = -1
+	v.HoveredVert = -1
+	v.ShadingIdx = 0
+	v.ShowBones = true
+	v.ActiveAnimIdx = -1
+	v.Playing = false
+	v.AnimTime = 0
+	v.PlaybackSpeed = 1.0
+	v.LoopAnim = true
+	v.SelectedRig = -1
+	v.SelectedBone = -1
+
+	if v.ScriptOverride != "" {
+		v.ScriptPath = v.ScriptOverride
+	} else {
+		scriptName := "scene.mac"
+		if ctx.Project != nil && ctx.Project.Manifest.Script != "" {
+			scriptName = ctx.Project.Manifest.Script
+		}
+		if ctx.Project != nil {
+			v.ScriptPath = filepath.Join(ctx.Project.Root, scriptName)
+		} else {
+			v.ScriptPath = scriptName
+		}
+	}
+
+	v.reloadScript(ctx, true, true)
+	return nil
+}
+
+func (v *ViewerTool) Update(ctx *engine.Context, dt float32) {
+	ctx.AllowFaceHover = true
+
+	if v.BannerTimer > 0 {
+		v.BannerTimer -= dt
+	}
+
+	// Hot reload: polling is deliberately tiny and cheap. A timestamp/size
+	// check keeps the viewer independent from fsnotify while still feeling
+	// instant when saving from VS Code.
+	v.PollTimer += dt
+	if v.PollTimer >= 0.15 {
+		v.PollTimer = 0
+		changed := false
+		if st, err := os.Stat(v.ScriptPath); err == nil {
+			if !st.ModTime().Equal(v.LastModTime) || st.Size() != v.LastSize {
+				changed = true
+			}
+		} else if v.CompileError == "" {
+			v.CompileError = fmt.Sprintf("Script not found: %s", v.ScriptPath)
+			ctx.SetStatus("Scene script not found")
+		}
+		if !changed {
+			for _, dep := range v.Dependencies {
+				prev, ok := v.DepStats[dep]
+				if st, err := os.Stat(dep); err == nil {
+					if !ok || !st.ModTime().Equal(prev.mod) || st.Size() != prev.size {
+						changed = true
+						break
+					}
+				} else if ok {
+					changed = true
+					break
+				}
+			}
+		}
+		if changed {
+			v.reloadScript(ctx, false, false)
+		}
+	}
+
+	allowMouse := !imgui.CurrentIO().WantCaptureMouse()
+	allowKey := !imgui.CurrentIO().WantCaptureKeyboard()
+
+	if allowKey && !ctx.WasShortcutConsumed() {
+		switch {
+		case rl.IsKeyPressed(rl.KeyF5):
+			v.reloadScript(ctx, false, false)
+		case ctx.IsKeyTriggered(rl.KeyZ):
+			v.ShadingIdx = (v.ShadingIdx + 1) % 3
+			switch v.ShadingIdx {
+			case 0:
+				ctx.RenderMode = engine.RenderModeDefault
+				v.showBanner("Shading: Studio shaded")
+			case 1:
+				ctx.RenderMode = engine.RenderModeWireframe
+				v.showBanner("Shading: Wireframe")
+			case 2:
+				ctx.RenderMode = engine.RenderModeXRay
+				v.showBanner("Shading: X-Ray")
+			}
+		case ctx.IsKeyTriggered(rl.KeyI):
+			v.ShowIndexProbe = !v.ShowIndexProbe
+			v.showBanner(fmt.Sprintf("Index probe: %v", v.ShowIndexProbe))
+		case ctx.IsKeyTriggered(rl.KeyN):
+			v.ShowNormals = !v.ShowNormals
+			v.showBanner(fmt.Sprintf("Vertex normals: %v", v.ShowNormals))
+		case ctx.IsKeyTriggered(rl.KeyG):
+			ctx.ShowAxisUnits = !ctx.ShowAxisUnits
+		case ctx.IsKeyTriggered(rl.KeyF):
+			v.focusCamera(ctx)
+		case ctx.IsKeyTriggered(rl.KeyB):
+			v.ShowBones = !v.ShowBones
+			if len(ctx.Rigs) == 0 {
+				v.showBanner(fmt.Sprintf("Bones: %v (no rigs in scene)", v.ShowBones))
+			} else {
+				v.showBanner(fmt.Sprintf("Bones: %v", v.ShowBones))
+			}
+		case ctx.IsKeyTriggered(rl.KeySpace):
+			v.Playing = !v.Playing
+			if v.ActiveAnimIdx < 0 && len(ctx.Anims) > 0 {
+				v.ActiveAnimIdx = 0
+				v.AnimTime = 0
+			}
+			v.showBanner(fmt.Sprintf("Playback: %v", v.Playing))
+		case ctx.IsKeyTriggered(rl.KeyLeftBracket):
+			v.cycleAnim(ctx, -1)
+		case ctx.IsKeyTriggered(rl.KeyRightBracket):
+			v.cycleAnim(ctx, 1)
+		case ctx.IsKeyTriggered(rl.KeyTab):
+			v.toggleZenMode()
+		}
+	}
+
+	v.HoveredEdge = -1
+	v.HoveredVert = -1
+	if allowMouse && v.ShowIndexProbe {
+		if obj := ctx.ActiveObject(); obj != nil {
+			mouse := rl.GetMousePosition()
+			v.HoveredEdge = findClosestEdge(ctx, obj, mouse)
+			v.HoveredVert = findClosestVert(ctx, obj, mouse)
+		}
+	}
+
+	if allowMouse && rl.IsMouseButtonPressed(rl.MouseButtonLeft) && !ctx.AltDown() {
+		v.pickObject(ctx)
+	}
+
+	v.updateSkinning(ctx, dt)
+}
+
+func (v *ViewerTool) cycleAnim(ctx *engine.Context, dir int) {
+	n := len(ctx.Anims)
+	if n == 0 {
+		v.ActiveAnimIdx = -1
+		v.showBanner("No animation clips in scene")
+		return
+	}
+	v.ActiveAnimIdx += dir
+	if v.ActiveAnimIdx < -1 {
+		v.ActiveAnimIdx = n - 1
+	}
+	if v.ActiveAnimIdx >= n {
+		v.ActiveAnimIdx = -1
+	}
+	v.AnimTime = 0
+	if v.ActiveAnimIdx < 0 {
+		v.showBanner("Animation: Bind Pose")
+	} else {
+		v.showBanner("Animation: " + ctx.Anims[v.ActiveAnimIdx].Name)
+	}
+}
+
+// updateSkinning advances the active clip and applies linear blend skinning
+// to every rigged object. It runs every frame so the viewport and the
+// exported asset always agree.
+func (v *ViewerTool) updateSkinning(ctx *engine.Context, dt float32) {
+	if len(ctx.Rigs) == 0 {
+		return
+	}
+	var clip *mesh.AnimationClip
+	if v.ActiveAnimIdx >= 0 && v.ActiveAnimIdx < len(ctx.Anims) {
+		clip = &ctx.Anims[v.ActiveAnimIdx]
+		dur := clip.Duration
+		if dur <= 0 && len(clip.Keyframes) > 0 {
+			dur = clip.Keyframes[len(clip.Keyframes)-1].Time
+		}
+		if v.Playing {
+			v.AnimTime += dt * v.PlaybackSpeed
+		}
+		if dur > 0 {
+			loop := v.LoopAnim || clip.Loop
+			if v.AnimTime > dur {
+				if loop {
+					v.AnimTime = float32(math.Mod(float64(v.AnimTime), float64(dur)))
+				} else {
+					v.AnimTime = dur
+					v.Playing = false
+				}
+			}
+			if v.AnimTime < 0 {
+				v.AnimTime = 0
+			}
+		}
+	}
+
+	for ri := range ctx.Rigs {
+		rig := &ctx.Rigs[ri]
+		var pose *mesh.SkeletonPose
+		if clip != nil && clip.RigName == rig.Name {
+			pose = mesh.EvaluatePose(rig, clip, v.AnimTime)
+		} else {
+			pose = mesh.NewRestPose(rig)
+		}
+		for oi := range ctx.Objects {
+			o := &ctx.Objects[oi]
+			if o.RigName == rig.Name {
+				o.ApplySkinning(rig, pose)
+			}
+		}
+	}
+}
+
+func (v *ViewerTool) reloadScript(ctx *engine.Context, applyCamera, clearOnError bool) {
+	st, err := os.Stat(v.ScriptPath)
+	if err != nil {
+		v.CompileError = fmt.Sprintf("Script not found: %s", v.ScriptPath)
+		ctx.SetStatus("Scene script not found")
+		if clearOnError {
+			ctx.Objects = nil
+			ctx.SelID = -1
+			ctx.NextID = 0
+		}
+		return
+	}
+	v.LastModTime = st.ModTime()
+	v.LastSize = st.Size()
+
+	src, err := os.ReadFile(v.ScriptPath)
+	if err != nil {
+		v.CompileError = err.Error()
+		ctx.SetStatus("Failed to read scene script")
+		if clearOnError {
+			ctx.Objects = nil
+			ctx.SelID = -1
+			ctx.NextID = 0
+		}
+		return
+	}
+
+	start := time.Now()
+	var res *lang.SceneResult
+	var elapsed float64
+	if strings.HasSuffix(strings.ToLower(v.ScriptPath), ".glb") {
+		gs, gerr := io.ImportGLBScene(v.ScriptPath)
+		elapsed = float64(time.Since(start).Microseconds()) / 1000.0
+		if gerr != nil {
+			v.CompileError = gerr.Error()
+			ctx.SetStatus("GLB load error")
+			return
+		}
+		res = &lang.SceneResult{
+			SceneName: filepath.Base(v.ScriptPath),
+			Objects:   gs.Objects,
+			Rigs:      gs.Rigs,
+			Anims:     gs.Anims,
+		}
+	} else {
+		res, err = lang.CompileFile(v.ScriptPath)
+		_ = src
+		elapsed = float64(time.Since(start).Microseconds()) / 1000.0
+		if err != nil {
+			v.CompileError = err.Error()
+			ctx.SetStatus("Compile error — press F5 after fixing scene.mac")
+			if clearOnError {
+				ctx.Objects = nil
+				ctx.SelID = -1
+				ctx.NextID = 0
+			}
+			return
+		}
+	}
+
+	v.CompileError = ""
+	v.CompileCount++
+	v.LastBuildMs = elapsed
+	v.SceneName = res.SceneName
+	v.Dependencies = res.Dependencies
+	v.DepStats = make(map[string]fileStat, len(res.Dependencies))
+	for _, dep := range res.Dependencies {
+		if dst, derr := os.Stat(dep); derr == nil {
+			v.DepStats[dep] = fileStat{mod: dst.ModTime(), size: dst.Size()}
+		}
+	}
+
+	prevSelName := ""
+	if active := ctx.ActiveObject(); active != nil {
+		prevSelName = active.Name
+	}
+
+	// Textures need a live raylib context, so they are resolved here after
+	// compilation rather than inside the headless evaluator.
+	if ctx.Textures != nil {
+		root := ""
+		if ctx.Project != nil {
+			root = ctx.Project.Root
+		}
+		for i := range res.Objects {
+			o := &res.Objects[i]
+			if o.Material.TexturePath == "" {
+				continue
+			}
+			if tex, ok := ctx.Textures.Get(root, o.Material.TexturePath); ok {
+				o.Material.Texture = tex
+				o.Material.HasTexture = true
+			}
+		}
+	}
+
+	ctx.Objects = res.Objects
+	ctx.Rigs = res.Rigs
+	ctx.Anims = res.Anims
+	ctx.NextID = len(res.Objects)
+
+	// Keep animation playback state coherent across hot reloads.
+	if len(res.Anims) == 0 {
+		v.ActiveAnimIdx = -1
+		v.AnimTime = 0
+		v.Playing = false
+	} else {
+		if v.ActiveAnimIdx < -1 || v.ActiveAnimIdx >= len(res.Anims) {
+			v.ActiveAnimIdx = 0
+			v.AnimTime = 0
+		}
+		if v.ActiveAnimIdx == -1 {
+			v.ActiveAnimIdx = 0
+			v.AnimTime = 0
+			v.Playing = true
+		}
+	}
+	if len(res.Rigs) == 0 {
+		v.SelectedRig = -1
+	} else if v.SelectedRig < 0 || v.SelectedRig >= len(res.Rigs) {
+		v.SelectedRig = 0
+	}
+	v.SelectedBone = -1
+
+	ctx.SelID = -1
+	if prevSelName != "" {
+		for _, o := range ctx.Objects {
+			if o.Name == prevSelName {
+				ctx.SelID = o.ID
+				break
+			}
+		}
+	}
+	if ctx.SelID == -1 && len(ctx.Objects) > 0 {
+		ctx.SelID = ctx.Objects[0].ID
+	}
+
+	if res.HasGridSet {
+		ctx.ShowAxisUnits = res.ShowGrid
+	}
+	ctx.HasBackground = res.HasBgColor
+	if res.HasBgColor {
+		ctx.BackgroundColor = res.BgColor
+	}
+	if applyCamera && res.HasCamera {
+		ctx.Camera.Target = res.CamTarget
+		diff := rl.Vector3Subtract(res.CamPos, res.CamTarget)
+		dist := rl.Vector3Length(diff)
+		if dist > 0.001 {
+			ctx.Camera.Distance = dist
+			ctx.Camera.Pitch = float32(math.Asin(float64(diff.Y/dist))) * rl.Rad2deg
+			ctx.Camera.Yaw = float32(math.Atan2(float64(diff.X), float64(diff.Z))) * rl.Rad2deg
+		}
+		if res.CamFOV > 0 {
+			ctx.Camera.FOV = res.CamFOV
+		}
+		ctx.Camera.Update()
+	}
+
+	msg := fmt.Sprintf("Reloaded %s — %d objects in %.1f ms", filepath.Base(v.ScriptPath), len(ctx.Objects), elapsed)
+	ctx.SetStatus(msg)
+	v.showBanner(msg)
+}
+
+func (v *ViewerTool) OnSave(ctx *engine.Context) error {
+	if err := ctx.SaveProject(); err != nil {
+		v.showBanner("Export failed: " + err.Error())
+		return err
+	}
+	v.showBanner("Exported mesh and macaron.json")
+	return nil
+}
+
+// OnExportGLB writes a game-ready binary glTF of the current scene next to
+// the project manifest.
+func (v *ViewerTool) OnExportGLB(ctx *engine.Context) error {
+	root := ""
+	base := "scene"
+	if ctx.Project != nil {
+		root = ctx.Project.Root
+		if ctx.Project.Manifest.Mesh != "" {
+			base = strings.TrimSuffix(ctx.Project.Manifest.Mesh, filepath.Ext(ctx.Project.Manifest.Mesh))
+			if base == "" {
+				base = "scene"
+			}
+		}
+	}
+	path := filepath.Join(root, base+".glb")
+	if root == "" {
+		path = base + ".glb"
+	}
+	if err := io.ExportGLB(path, ctx.Objects, ctx.Rigs, ctx.Anims, root); err != nil {
+		v.showBanner("GLB export failed: " + err.Error())
+		return err
+	}
+	v.showBanner("Exported " + filepath.Base(path))
+	return nil
+}
+
+func (v *ViewerTool) focusCamera(ctx *engine.Context) {
+	target := rl.Vector3{X: 0, Y: 1, Z: 0}
+	if obj := ctx.ActiveObject(); obj != nil {
+		target = rl.Vector3Transform(rl.Vector3{}, obj.GetWorldMatrix(ctx.Objects))
+	}
+	ctx.Camera.Target = target
+	ctx.Camera.Update()
+}
+
+func (v *ViewerTool) toggleZenMode() {
+	if v.ShowOutliner || v.ShowInspector || v.ShowCodeRef {
+		v.SavedOutliner = v.ShowOutliner
+		v.SavedInsp = v.ShowInspector
+		v.SavedCodeRef = v.ShowCodeRef
+		v.ShowOutliner = false
+		v.ShowInspector = false
+		v.ShowCodeRef = false
+		v.ZenSaved = true
+		return
+	}
+	if v.ZenSaved {
+		v.ShowOutliner = v.SavedOutliner
+		v.ShowInspector = v.SavedInsp
+		v.ShowCodeRef = v.SavedCodeRef
+		return
+	}
+	v.ShowOutliner = true
+	v.ShowInspector = true
+}
+
+func (v *ViewerTool) showBanner(msg string) {
+	v.BannerMsg = msg
+	v.BannerTimer = 2.5
+}
+
+func (v *ViewerTool) pickObject(ctx *engine.Context) {
+	ray := rl.GetMouseRay(rl.GetMousePosition(), ctx.Camera.Camera)
+	bestDist := float32(1e9)
+	bestID := -1
+	for i := range ctx.Objects {
+		o := &ctx.Objects[i]
+		if !o.Visible || !o.Selectable {
+			continue
+		}
+		if hit, dist, _ := o.RaycastWorld(ray, ctx.Objects); hit && dist < bestDist {
+			bestDist = dist
+			bestID = o.ID
+		}
+	}
+	ctx.SelID = bestID
+}
+
+func distToSeg2D(p, a, b rl.Vector2) float32 {
+	ab := rl.Vector2Subtract(b, a)
+	lenSq := ab.X*ab.X + ab.Y*ab.Y
+	if lenSq < 1e-4 {
+		return rl.Vector2Distance(p, a)
+	}
+	t := rl.Vector2DotProduct(rl.Vector2Subtract(p, a), ab) / lenSq
+	if t < 0 {
+		t = 0
+	} else if t > 1 {
+		t = 1
+	}
+	return rl.Vector2Distance(p, rl.Vector2Add(a, rl.Vector2Scale(ab, t)))
+}
+
+func findClosestEdge(ctx *engine.Context, obj *mesh.Object, mousePos rl.Vector2) int {
+	m := obj.GetActiveMesh()
+	cam := ctx.Camera.Camera
+	camFwd := rl.Vector3Normalize(rl.Vector3Subtract(cam.Target, cam.Position))
+	bestEdge := -1
+	bestScore := float32(1e9)
+	for ei, e := range m.Edges {
+		if e.V1 < 0 || e.V1 >= len(m.Vertices) || e.V2 < 0 || e.V2 >= len(m.Vertices) {
+			continue
+		}
+		p1 := obj.TransformPointWorld(m.Vertices[e.V1].Position, ctx.Objects)
+		p2 := obj.TransformPointWorld(m.Vertices[e.V2].Position, ctx.Objects)
+		v1 := rl.Vector3Subtract(p1, cam.Position)
+		v2 := rl.Vector3Subtract(p2, cam.Position)
+		if rl.Vector3DotProduct(v1, camFwd) <= 0.05 || rl.Vector3DotProduct(v2, camFwd) <= 0.05 {
+			continue
+		}
+		s1 := rl.GetWorldToScreen(p1, cam)
+		s2 := rl.GetWorldToScreen(p2, cam)
+		d := distToSeg2D(mousePos, s1, s2)
+		if d <= 12.0 {
+			score := d + (rl.Vector3Length(v1)+rl.Vector3Length(v2))*0.05
+			if score < bestScore {
+				bestScore = score
+				bestEdge = ei
+			}
+		}
+	}
+	return bestEdge
+}
+
+func findClosestVert(ctx *engine.Context, obj *mesh.Object, mousePos rl.Vector2) int {
+	m := obj.GetActiveMesh()
+	cam := ctx.Camera.Camera
+	camFwd := rl.Vector3Normalize(rl.Vector3Subtract(cam.Target, cam.Position))
+	bestVert := -1
+	bestDist := float32(10.0)
+	for vi, vertex := range m.Vertices {
+		p := obj.TransformPointWorld(vertex.Position, ctx.Objects)
+		if rl.Vector3DotProduct(rl.Vector3Subtract(p, cam.Position), camFwd) <= 0.05 {
+			continue
+		}
+		sp := rl.GetWorldToScreen(p, cam)
+		d := rl.Vector2Distance(mousePos, sp)
+		if d < bestDist {
+			bestDist = d
+			bestVert = vi
+		}
+	}
+	return bestVert
+}
+</file>
+
+<file path="cmd/macaron-view/ui.go">
+package main
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/AllenDang/cimgui-go/imgui"
+
+	"macaron/pkg/engine"
+	"macaron/pkg/mesh"
+)
+
+func objectDepth(o *mesh.Object, objects []mesh.Object) int {
+	depth := 0
+	pid := o.ParentID
+	for pid > 0 && depth < 32 {
+		found := false
+		for i := range objects {
+			if objects[i].ID == pid {
+				depth++
+				pid = objects[i].ParentID
+				found = true
+				break
+			}
+		}
+		if !found {
+			break
+		}
+	}
+	return depth
+}
+
+func imRGBA(r, g, b, a float32) uint32 {
+	return imgui.ColorConvertFloat4ToU32(imgui.NewVec4(r, g, b, a))
+}
+
+func (v *ViewerTool) DrawUI(ctx *engine.Context) {
+	io := imgui.CurrentIO()
+	displaySize := io.DisplaySize()
+
+	if imgui.BeginMainMenuBar() {
+		if imgui.BeginMenu("Scene") {
+			if imgui.MenuItemBool("Reload Script (F5)") {
+				v.reloadScript(ctx, false, false)
+			}
+			if imgui.MenuItemBool("Export OBJ (Ctrl+S)") {
+				_ = v.OnSave(ctx)
+			}
+			if imgui.MenuItemBool("Export GLB") {
+				_ = v.OnExportGLB(ctx)
+			}
+			imgui.Separator()
+			imgui.MenuItemBoolPtr("Face/Edge/Vertex Index Probe (I)", "", &v.ShowIndexProbe)
+			imgui.MenuItemBoolPtr("Vertex Normals (N)", "", &v.ShowNormals)
+			imgui.MenuItemBoolPtr("Skeleton / Bones (B)", "", &v.ShowBones)
+			imgui.EndMenu()
+		}
+		if imgui.BeginMenu("Window") {
+			imgui.MenuItemBoolPtr("Scene Outliner", "", &v.ShowOutliner)
+			imgui.MenuItemBoolPtr("Object Inspector", "", &v.ShowInspector)
+			imgui.MenuItemBoolPtr("Language Quick Reference", "", &v.ShowCodeRef)
+			imgui.Separator()
+			if imgui.MenuItemBool("Toggle Zen Mode (Tab)") {
+				v.toggleZenMode()
+			}
+			imgui.EndMenu()
+		}
+		imgui.EndMainMenuBar()
+	}
+
+	if v.ShowOutliner {
+		imgui.SetNextWindowPosV(imgui.NewVec2(12, 34), imgui.CondFirstUseEver, imgui.NewVec2(0, 0))
+		h := displaySize.Y * 0.45
+		if h < 180 {
+			h = 180
+		}
+		imgui.SetNextWindowSizeV(imgui.NewVec2(290, h), imgui.CondFirstUseEver)
+		if imgui.BeginV("Scene Outliner##viewOutliner", &v.ShowOutliner, imgui.WindowFlagsNoCollapse) {
+			imgui.TextColored(imgui.NewVec4(0.45, 0.80, 1.0, 1.0), fmt.Sprintf("Scene: %s", v.SceneName))
+			imgui.TextDisabled(fmt.Sprintf("%s  |  %.1f ms", filepath.Base(v.ScriptPath), v.LastBuildMs))
+			if imgui.Button("Reload [F5]") {
+				v.reloadScript(ctx, false, false)
+			}
+			imgui.SameLine()
+			if imgui.Button("Export OBJ") {
+				_ = v.OnSave(ctx)
+			}
+			imgui.SameLine()
+			if imgui.Button("Export GLB") {
+				_ = v.OnExportGLB(ctx)
+			}
+			imgui.Separator()
+
+			for i := range ctx.Objects {
+				o := &ctx.Objects[i]
+				isSel := o.ID == ctx.SelID
+				if isSel {
+					imgui.PushStyleColorVec4(imgui.ColButton, imgui.NewVec4(0.24, 0.45, 0.82, 1.0))
+				} else {
+					imgui.PushStyleColorVec4(imgui.ColButton, imgui.NewVec4(0.18, 0.20, 0.25, 0.7))
+				}
+				label := fmt.Sprintf("%s (%dv/%df)##obj_%d", o.Name, len(o.Mesh.Vertices), len(o.Mesh.Faces), o.ID)
+				if depth := objectDepth(o, ctx.Objects); depth > 0 {
+					label = strings.Repeat("  ", depth) + "└ " + label
+				}
+				if imgui.Button(label) {
+					ctx.SelID = o.ID
+				}
+				imgui.PopStyleColor()
+			}
+			if len(ctx.Objects) == 0 {
+				imgui.TextDisabled("No objects — declare an obj in scene.mac")
+			}
+
+			if len(ctx.Rigs) > 0 {
+				imgui.Separator()
+				if imgui.CollapsingHeaderTreeNodeFlags("Rigs") {
+					for ri := range ctx.Rigs {
+						rig := &ctx.Rigs[ri]
+						label := fmt.Sprintf("%s (%d bones)##rig_%d", rig.Name, len(rig.Bones), ri)
+						if imgui.SelectableBool(label) {
+							v.SelectedRig = ri
+							v.SelectedBone = -1
+						}
+						if v.SelectedRig == ri {
+							for bi := range rig.Bones {
+								boneLabel := fmt.Sprintf("  %s##bone_%d_%d", rig.Bones[bi].Name, ri, bi)
+								if imgui.SelectableBool(boneLabel) {
+									v.SelectedBone = bi
+								}
+							}
+						}
+					}
+				}
+			}
+
+			if len(ctx.Anims) > 0 {
+				imgui.Separator()
+				if imgui.CollapsingHeaderTreeNodeFlags("Animations") {
+					if imgui.SelectableBool("Bind Pose") {
+						v.ActiveAnimIdx = -1
+						v.AnimTime = 0
+						v.Playing = false
+					}
+					for ai := range ctx.Anims {
+						clip := &ctx.Anims[ai]
+						label := fmt.Sprintf("%s (%.1fs)##anim_%d", clip.Name, clip.Duration, ai)
+						if imgui.SelectableBool(label) {
+							v.ActiveAnimIdx = ai
+							v.AnimTime = 0
+							v.Playing = true
+						}
+					}
+				}
+			}
+		}
+		imgui.End()
+	}
+
+	if v.ShowInspector {
+		y := displaySize.Y*0.50 + 18
+		if y > displaySize.Y-180 {
+			y = displaySize.Y - 180
+		}
+		imgui.SetNextWindowPosV(imgui.NewVec2(12, y), imgui.CondFirstUseEver, imgui.NewVec2(0, 0))
+		h := displaySize.Y*0.42 - 30
+		if h < 180 {
+			h = 180
+		}
+		imgui.SetNextWindowSizeV(imgui.NewVec2(290, h), imgui.CondFirstUseEver)
+		if imgui.BeginV("Inspector & Index Probe##viewInsp", &v.ShowInspector, imgui.WindowFlagsNoCollapse) {
+			imgui.Checkbox("Index Probe [I]", &v.ShowIndexProbe)
+			imgui.Checkbox("Show Normals [N]", &v.ShowNormals)
+			imgui.Checkbox("Show Bones [B]", &v.ShowBones)
+			if len(ctx.Rigs) == 0 {
+				imgui.TextDisabled("No rigs in scene — add a rig block to enable skeleton overlay")
+			}
+			imgui.Separator()
+
+			if obj := ctx.ActiveObject(); obj != nil {
+				imgui.TextColored(imgui.NewVec4(1.0, 0.85, 0.3, 1.0), obj.Name)
+				imgui.Text(fmt.Sprintf("Verts: %d  Edges: %d  Faces: %d",
+					len(obj.Mesh.Vertices), len(obj.Mesh.Edges), len(obj.Mesh.Faces)))
+				imgui.Text(fmt.Sprintf("at: [%.2f, %.2f, %.2f]", obj.Position.X, obj.Position.Y, obj.Position.Z))
+				imgui.Text(fmt.Sprintf("rot: [%.1f, %.1f, %.1f]", obj.Rotation.X, obj.Rotation.Y, obj.Rotation.Z))
+				imgui.Text(fmt.Sprintf("scale: [%.2f, %.2f, %.2f]", obj.Scale.X, obj.Scale.Y, obj.Scale.Z))
+				imgui.Text(fmt.Sprintf("material: rgba(%.2f, %.2f, %.2f, %.2f)",
+					obj.Material.Color[0], obj.Material.Color[1], obj.Material.Color[2], obj.Material.Color[3]))
+				if obj.Material.TexturePath != "" {
+					imgui.Text("texture: " + obj.Material.TexturePath)
+				}
+				if obj.RigName != "" {
+					weighted := 0
+					for _, vx := range obj.Mesh.Vertices {
+						if vx.HasWeights {
+							weighted++
+						}
+					}
+					imgui.TextColored(imgui.NewVec4(0.55, 0.9, 1.0, 1.0), "Rig: "+obj.RigName)
+					imgui.Text(fmt.Sprintf("Weighted verts: %d / %d", weighted, len(obj.Mesh.Vertices)))
+					if obj.AttachedBone != "" {
+						imgui.Text("Attached bone: " + obj.AttachedBone)
+					}
+				}
+				if v.SelectedRig >= 0 && v.SelectedRig < len(ctx.Rigs) {
+					rig := &ctx.Rigs[v.SelectedRig]
+					if v.SelectedBone >= 0 && v.SelectedBone < len(rig.Bones) {
+						b := rig.Bones[v.SelectedBone]
+						parent := "(root)"
+						if b.Parent >= 0 && b.Parent < len(rig.Bones) {
+							parent = rig.Bones[b.Parent].Name
+						}
+						imgui.Separator()
+						imgui.TextColored(imgui.NewVec4(1.0, 0.82, 0.28, 1.0), "Bone: "+b.Name)
+						imgui.Text("Parent: " + parent)
+						imgui.Text(fmt.Sprintf("Length: %.3f", b.Length))
+						imgui.Text(fmt.Sprintf("Head: [%.3f, %.3f, %.3f]", b.Head.X, b.Head.Y, b.Head.Z))
+						imgui.Text(fmt.Sprintf("Tail: [%.3f, %.3f, %.3f]", b.Tail.X, b.Tail.Y, b.Tail.Z))
+					}
+				}
+				imgui.Separator()
+				imgui.TextColored(imgui.NewVec4(0.35, 0.85, 1.0, 1.0), "Hovered topology IDs:")
+				imgui.Text(fmt.Sprintf("  Face: %d", ctx.HoveredFace))
+				imgui.Text(fmt.Sprintf("  Edge: %d", v.HoveredEdge))
+				imgui.Text(fmt.Sprintf("  Vert: %d", v.HoveredVert))
+				imgui.TextDisabled("Use these IDs in extrude(face: ...),\ninset(face: ...), loopcut(edge: ...)")
+			} else {
+				imgui.TextDisabled("Click an object in the viewport\nor outliner to inspect it.")
+			}
+			imgui.Separator()
+			imgui.TextDisabled("The .mac script owns the scene.\nThe viewer is read-only.")
+		}
+		imgui.End()
+	}
+
+	if v.ShowCodeRef {
+		imgui.SetNextWindowPosV(imgui.NewVec2(displaySize.X-370, 210), imgui.CondFirstUseEver, imgui.NewVec2(0, 0))
+		imgui.SetNextWindowSizeV(imgui.NewVec2(350, 430), imgui.CondFirstUseEver)
+		if imgui.BeginV(".mac Quick Reference", &v.ShowCodeRef, imgui.WindowFlagsNoCollapse) {
+			imgui.TextColored(imgui.NewVec4(0.4, 0.85, 1.0, 1.0), "Primitives:")
+			imgui.TextWrapped("cube(s)  box(w,h,d)  sphere(r, rings, segs)\ncylinder(r, h, segs)  cone(r, h, segs)\ntorus(R, r, major_seg, minor_seg)\nplane(s)  quad(w,h)  circle(r, segs)\npoly(verts: [[x,y,z], ...], faces: [[i,j,k], ...])")
+			imgui.Spacing()
+			imgui.TextColored(imgui.NewVec4(1.0, 0.75, 0.3, 1.0), "Mesh operations (inside obj):")
+			imgui.TextWrapped("extrude(face: 4, dist: 0.5)\ninset(face: 4, factor: 0.2)\nsubdivide(face: 0)  loopcut(edge: 0, cuts: 2)\nmirror(axis: X)  solidify(thickness: 0.1)\nsmooth(angle: 45)  flat()\nuv_box(scale: 1)  uv_pack(margin: 0.02)\ntranslate(x,y,z)  rotate_mesh(x,y,z)\nscale_mesh(x,y,z)\nweld(tolerance: 0.001)  triangulate()")
+			imgui.Spacing()
+			imgui.TextColored(imgui.NewVec4(1.0, 0.55, 0.85, 1.0), "Rigging & Animation:")
+			imgui.TextWrapped("rig \"Name\" { bone \"Root\" { head:[0,0,0] tail:[0,1,0] } mirror_bones(from:\"_L\", to:\"_R\", axis:X) }\nobj { rig: Name  skin(mode:\"smooth\", falloff:2.5)  attach(bone:\"Head\")  weight(bone:\"Arm\", center:[...], radius:0.4) }\nanim \"Clip\" { rig: Name  fps: 30  duration: 1.0  loop: true  key 0.5 { pose \"Bone\" { rot:[x,y,z] } ik \"Shin_L\" { target:[...], pole:[...], chain:2 } } }")
+			imgui.Spacing()
+			imgui.TextColored(imgui.NewVec4(0.5, 0.9, 0.5, 1.0), "Structure:")
+			imgui.TextWrapped("scene, camera, mat, obj, child, group\nlet, fn, for, in, if, else, return\nColors: #RGB, #RRGGBB, #RRGGBBAA")
+		}
+		imgui.End()
+	}
+
+	if len(ctx.Anims) > 0 {
+		barW := float32(690)
+		if barW > displaySize.X-40 {
+			barW = displaySize.X - 40
+		}
+		barX := (displaySize.X - barW) * 0.5
+		barY := displaySize.Y - 104
+		imgui.SetNextWindowPosV(imgui.NewVec2(barX, barY), imgui.CondAlways, imgui.NewVec2(0, 0))
+		imgui.SetNextWindowSizeV(imgui.NewVec2(barW, 66), imgui.CondAlways)
+		barFlags := imgui.WindowFlagsNoTitleBar |
+			imgui.WindowFlagsNoResize |
+			imgui.WindowFlagsNoMove |
+			imgui.WindowFlagsNoSavedSettings |
+			imgui.WindowFlagsNoCollapse
+		if imgui.BeginV("##AnimationTransport", nil, barFlags) {
+			playLabel := "Play [Space]"
+			if v.Playing {
+				playLabel = "Pause [Space]"
+			}
+			if imgui.Button(playLabel) {
+				v.Playing = !v.Playing
+				if v.ActiveAnimIdx < 0 && len(ctx.Anims) > 0 {
+					v.ActiveAnimIdx = 0
+					v.AnimTime = 0
+				}
+			}
+			imgui.SameLine()
+			if imgui.Button("[") {
+				v.cycleAnim(ctx, -1)
+			}
+			imgui.SameLine()
+			preview := "Bind Pose"
+			if v.ActiveAnimIdx >= 0 && v.ActiveAnimIdx < len(ctx.Anims) {
+				preview = ctx.Anims[v.ActiveAnimIdx].Name
+			}
+			imgui.SetNextItemWidth(170)
+			if imgui.BeginCombo("##clip", preview) {
+				if imgui.SelectableBool("Bind Pose") {
+					v.ActiveAnimIdx = -1
+					v.AnimTime = 0
+					v.Playing = false
+				}
+				for ai := range ctx.Anims {
+					if imgui.SelectableBool(ctx.Anims[ai].Name) {
+						v.ActiveAnimIdx = ai
+						v.AnimTime = 0
+						v.Playing = true
+					}
+				}
+				imgui.EndCombo()
+			}
+			imgui.SameLine()
+			if imgui.Button("]") {
+				v.cycleAnim(ctx, 1)
+			}
+			imgui.SameLine()
+			imgui.SetNextItemWidth(110)
+			imgui.SliderFloat("##speed", &v.PlaybackSpeed, 0.25, 2.0)
+			imgui.SameLine()
+			imgui.Checkbox("Bones [B]", &v.ShowBones)
+
+			maxDur := float32(1)
+			if v.ActiveAnimIdx >= 0 && v.ActiveAnimIdx < len(ctx.Anims) {
+				c := &ctx.Anims[v.ActiveAnimIdx]
+				maxDur = c.Duration
+				if maxDur <= 0 && len(c.Keyframes) > 0 {
+					maxDur = c.Keyframes[len(c.Keyframes)-1].Time
+				}
+				if maxDur <= 0 {
+					maxDur = 1
+				}
+			}
+			imgui.SetNextItemWidth(barW - 130)
+			imgui.SliderFloat("##time", &v.AnimTime, 0, maxDur)
+			imgui.SameLine()
+			imgui.Text(fmt.Sprintf("%.2fs", v.AnimTime))
+		}
+		imgui.End()
+	}
+
+	imgui.SetNextWindowPosV(imgui.NewVec2(0, 0), imgui.CondAlways, imgui.NewVec2(0, 0))
+	imgui.SetNextWindowSizeV(displaySize, imgui.CondAlways)
+	hudFlags := imgui.WindowFlagsNoDecoration |
+		imgui.WindowFlagsNoBackground |
+		imgui.WindowFlagsNoMove |
+		imgui.WindowFlagsNoSavedSettings |
+		imgui.WindowFlagsNoFocusOnAppearing |
+		imgui.WindowFlagsNoNav |
+		imgui.WindowFlagsNoInputs
+	if imgui.BeginV("##GlobalViewportHUDOverlay", nil, hudFlags) {
+		dl := imgui.WindowDrawList()
+
+		pillTxt := fmt.Sprintf("LIVE WATCH #%d (%.1fms)", v.CompileCount, v.LastBuildMs)
+		pillBorder := imRGBA(0.25, 0.88, 0.45, 1.0)
+		if v.CompileError != "" {
+			pillTxt = "LIVE PREVIEW: COMPILE ERROR"
+			pillBorder = imRGBA(0.95, 0.25, 0.25, 1.0)
+		}
+		pw := float32(len(pillTxt)*7 + 24)
+		px := displaySize.X - pw - 16
+		py := float32(204)
+		dl.AddRectFilledV(imgui.NewVec2(px, py), imgui.NewVec2(px+pw, py+22), imRGBA(0.08, 0.10, 0.14, 0.88), 4, 0)
+		dl.AddRectV(imgui.NewVec2(px, py), imgui.NewVec2(px+pw, py+22), pillBorder, 4, 1.5, 0)
+		dl.AddTextVec2(imgui.NewVec2(px+12, py+4), imRGBA(1, 1, 1, 1), pillTxt)
+
+		if v.ShowIndexProbe && (ctx.HoveredFace >= 0 || v.HoveredEdge >= 0 || v.HoveredVert >= 0) && !io.WantCaptureMouse() {
+			mp := io.MousePos()
+			tag := fmt.Sprintf("F:%d  E:%d  V:%d", ctx.HoveredFace, v.HoveredEdge, v.HoveredVert)
+			tw := float32(len(tag)*7 + 16)
+			p1 := imgui.NewVec2(mp.X+16, mp.Y+14)
+			p2 := imgui.NewVec2(p1.X+tw, p1.Y+22)
+			dl.AddRectFilledV(p1, p2, imRGBA(0.08, 0.10, 0.14, 0.92), 4, 0)
+			dl.AddRectV(p1, p2, imRGBA(0.25, 0.85, 1.0, 0.95), 4, 1.2, 0)
+			dl.AddTextVec2(imgui.NewVec2(p1.X+8, p1.Y+4), imRGBA(1, 1, 1, 1), tag)
+		}
+
+		if v.CompileError != "" {
+			lines := strings.Split(v.CompileError, "\n")
+			if len(lines) > 3 {
+				lines = lines[:3]
+			}
+			cardW := float32(760)
+			if cardW > displaySize.X-40 {
+				cardW = displaySize.X - 40
+			}
+			cardH := float32(42 + len(lines)*18)
+			cx := (displaySize.X - cardW) * 0.5
+			cy := displaySize.Y - cardH - 36
+			dl.AddRectFilledV(imgui.NewVec2(cx, cy), imgui.NewVec2(cx+cardW, cy+cardH), imRGBA(0.22, 0.06, 0.08, 0.95), 6, 0)
+			dl.AddRectV(imgui.NewVec2(cx, cy), imgui.NewVec2(cx+cardW, cy+cardH), imRGBA(1.0, 0.3, 0.3, 1.0), 6, 2.0, 0)
+			dl.AddTextVec2(imgui.NewVec2(cx+14, cy+10), imRGBA(1.0, 0.45, 0.45, 1.0), "COMPILE ERROR — fix scene.mac; the last good scene stays visible")
+			for i, line := range lines {
+				dl.AddTextVec2(imgui.NewVec2(cx+14, cy+32+float32(i*18)), imRGBA(1, 1, 1, 1), line)
+			}
+		} else if v.BannerTimer > 0 {
+			banY := displaySize.Y - 56
+			banW := float32(len(v.BannerMsg)*7 + 28)
+			if banW < 220 {
+				banW = 220
+			}
+			if banW > displaySize.X-32 {
+				banW = displaySize.X - 32
+			}
+			bx := float32(16)
+			dl.AddRectFilledV(imgui.NewVec2(bx, banY), imgui.NewVec2(bx+banW, banY+26), imRGBA(0.10, 0.14, 0.20, 0.92), 4, 0)
+			dl.AddRectV(imgui.NewVec2(bx, banY), imgui.NewVec2(bx+banW, banY+26), imRGBA(0.35, 0.78, 1.0, 0.9), 4, 1.0, 0)
+			dl.AddTextVec2(imgui.NewVec2(bx+12, banY+5), imRGBA(1, 1, 1, 1), v.BannerMsg)
+		}
+	}
+	imgui.End()
+}
+</file>
+
+<file path="editors/vscode-macaron/snippets/macaron.json">
+{
+  "Scene Header": {
+    "prefix": "scene",
+    "body": [
+      "scene \"${1:MyScene}\" {",
+      "    grid: ${2|true,false|}",
+      "}",
+      "$0"
+    ],
+    "description": "Define a Macaron scene block"
+  },
+  "Camera": {
+    "prefix": "camera",
+    "body": [
+      "camera {",
+      "    pos: [${1:6}, ${2:4}, ${3:7}]",
+      "    target: [${4:0}, ${5:1}, ${6:0}]",
+      "    fov: ${7:45}",
+      "}",
+      "$0"
+    ],
+    "description": "Place the scene camera"
+  },
+  "Material": {
+    "prefix": "mat",
+    "body": [
+      "mat ${1:my_mat} {",
+      "    color: #${2:5ea3ff}",
+      "    roughness: ${3:0.4}",
+      "    ${4:metallic: 0.1}",
+      "}"
+    ],
+    "description": "Create a material"
+  },
+  "Object": {
+    "prefix": "obj",
+    "body": [
+      "obj \"${1:Part}\" = ${2|box(1, 1, 1),cube(1),sphere(0.5, rings: 12, segments: 16),cylinder(0.4, 2, segments: 16),cone(0.5, 1.5, segments: 16)|} {",
+      "    at: [${3:0}, ${4:0.5}, ${5:0}]",
+      "    material: ${6:my_mat}",
+      "    $0",
+      "}"
+    ],
+    "description": "Create a 3D object"
+  },
+  "Group": {
+    "prefix": "group",
+    "body": [
+      "group \"${1:Assembly}\" {",
+      "    at: [${2:0}, ${3:0}, ${4:0}]",
+      "    rot: [${5:0}, ${6:0}, ${7:0}]",
+      "",
+      "    child \"${8:Part}\" = ${9:box(1, 1, 1)} {",
+      "        at: [0, 0, 0]",
+      "    }",
+      "    $0",
+      "}"
+    ],
+    "description": "Create a transform group with a child object"
+  },
+  "For Loop": {
+    "prefix": "for",
+    "body": [
+      "for ${1:i} in ${2:0..8} {",
+      "    $0",
+      "}"
+    ],
+    "description": "Procedural loop"
+  },
+  "Function": {
+    "prefix": "fn",
+    "body": [
+      "fn ${1:name}(${2:arg}, ${3:option} = ${4:default}) {",
+      "    $0",
+      "    return ${5:value}",
+      "}"
+    ],
+    "description": "Define a reusable scene function with optional default parameters"
+  },
+  "Import": {
+    "prefix": "import",
+    "body": [
+      "import \"${1:parts/part.mac}\"${2: as ${3:alias}}",
+      "$0"
+    ],
+    "description": "Import another .mac file (optionally into an isolated module alias)"
+  },
+  "Component": {
+    "prefix": "component",
+    "body": [
+      "component ${1:Name}(${2:radius} = ${3:0.5}) {",
+      "    child \"${4:Main}\" = ${5:box(1, 1, 1)} {",
+      "        $0",
+      "    }",
+      "}"
+    ],
+    "description": "Define a reusable, parameterized composable object hierarchy"
+  },
+  "Slot": {
+    "prefix": "slot",
+    "body": [
+      "slot \"${1:name}\" {",
+      "    $0",
+      "}"
+    ],
+    "description": "Declare a replaceable named anchor point with optional default children"
+  },
+  "Replace": {
+    "prefix": "replace",
+    "body": [
+      "replace \"${1:slot_name}\" = ${2:box(1, 1, 1)} {",
+      "    at: [${3:0}, ${4:0}, ${5:0}]",
+      "    $0",
+      "}"
+    ],
+    "description": "Replace a slot or named child inside a composed object"
+  },
+  "If Block": {
+    "prefix": "if",
+    "body": [
+      "if ${1:condition} {",
+      "    $0",
+      "} else {",
+      "    ",
+      "}"
+    ],
+    "description": "Conditional scene generation"
+  },
+  "Poly Mesh": {
+    "prefix": "poly",
+    "body": [
+      "obj \"${1:CustomMesh}\" = poly(",
+      "    verts: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]],",
+      "    faces: [[0, 1, 2, 3]]",
+      ") {",
+      "    $0",
+      "}"
+    ],
+    "description": "Build a raw polygon mesh from vertices and faces"
+  },
+  "Mesh Extrude": {
+    "prefix": "extrude",
+    "body": [
+      "extrude(face: ${1:4}, dist: ${2:0.5})",
+      "$0"
+    ],
+    "description": "Extrude a face along its normal"
+  },
+  "Mesh Inset": {
+    "prefix": "inset",
+    "body": [
+      "inset(face: ${1:4}, factor: ${2:0.2})",
+      "$0"
+    ],
+    "description": "Inset a face toward its center"
+  },
+  "Rig": {
+    "prefix": "rig",
+    "body": [
+      "rig \"${1:HeroRig}\" {",
+      "    bone \"${2:Root}\" {",
+      "        head: [${3:0}, ${4:0}, ${5:0}]",
+      "        tail: [${6:0}, ${7:1}, ${8:0}]",
+      "    }",
+      "    $0",
+      "}"
+    ],
+    "description": "Define a skeleton rig with an initial bone"
+  },
+  "Animation": {
+    "prefix": "anim",
+    "body": [
+      "anim \"${1:Idle}\" {",
+      "    rig: ${2:HeroRig}",
+      "    fps: ${3:30}",
+      "    duration: ${4:2.0}",
+      "    loop: ${5|true,false|}",
+      "",
+      "    key ${6:0} {",
+      "        pose \"${7:Root}\" {",
+      "            rot: [0, 0, 0]",
+      "        }",
+      "    }",
+      "    $0",
+      "}"
+    ],
+    "description": "Define a looping skeletal animation clip"
+  },
+  "IK Target": {
+    "prefix": "ik",
+    "body": [
+      "ik \"${1:Hand_L}\" {",
+      "    target: [${2:0}, ${3:1}, ${4:0}]",
+      "    chain: ${5:2}",
+      "    pole: [${6:0}, ${7:0}, ${8:1}]",
+      "}",
+      "$0"
+    ],
+    "description": "Add an IK target to a keyframe"
+  }
+}
+</file>
+
+<file path="editors/vscode-macaron/syntaxes/macaron.tmLanguage.json">
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Macaron",
+  "scopeName": "source.macaron",
+  "fileTypes": ["mac"],
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#colors" },
+    { "include": "#keywords" },
+    { "include": "#primitives" },
+    { "include": "#mesh-ops" },
+    { "include": "#math-builtins" },
+    { "include": "#properties" },
+    { "include": "#constants" },
+    { "include": "#numbers" },
+    { "include": "#functions" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.macaron",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.macaron",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.macaron",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.macaron",
+          "match": "\\\\."
+        }
+      ]
+    },
+    "colors": {
+      "patterns": [
+        {
+          "name": "constant.other.color.rgb-value.macaron",
+          "match": "#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\\b"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.macaron",
+          "match": "\\b(for|in|if|else|return)\\b"
+        },
+        {
+          "name": "storage.type.declaration.macaron",
+          "match": "\\b(scene|camera|mat|obj|child|group|let|fn|import|component|slot|replace)\\b"
+        },
+        {
+          "name": "storage.type.rig.macaron",
+          "match": "\\b(rig|bone|anim|key|pose|ik)\\b"
+        }
+      ]
+    },
+    "primitives": {
+      "patterns": [
+        {
+          "name": "support.class.primitive.macaron",
+          "match": "\\b(cube|box|sphere|cylinder|cone|torus|plane|quad|circle|poly)\\b(?=\\s*\\()"
+        }
+      ]
+    },
+    "mesh-ops": {
+      "patterns": [
+        {
+          "name": "support.function.mesh-op.macaron",
+          "match": "\\b(extrude|inset|subdivide|loopcut|delete_face|delete_edge|dissolve_edge|mirror|solidify|smooth|flat|uv_box|uv_planar|uv_pack|uv_swatch|weld|triangulate|translate|rotate_mesh|scale_mesh|skin|attach|weight|smooth_weights|prune_weights|normalize_weights|mirror_bones)\\b(?=\\s*\\()"
+        }
+      ]
+    },
+    "math-builtins": {
+      "patterns": [
+        {
+          "name": "support.function.math.macaron",
+          "match": "\\b(sin|cos|tan|abs|sqrt|pow|min|max|clamp|lerp|rad|deg|floor|ceil|round|rgb|rgba|vec2|vec3)\\b(?=\\s*\\()"
+        }
+      ]
+    },
+    "properties": {
+      "patterns": [
+        {
+          "name": "variable.other.property.macaron",
+          "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)\\b(?=\\s*:)"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.boolean.macaron",
+          "match": "\\b(true|false)\\b"
+        },
+        {
+          "name": "constant.language.axis.macaron",
+          "match": "\\b(X|Y|Z|PI|TAU)\\b"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.float.macaron",
+          "match": "\\b[0-9]+\\.[0-9]+\\b"
+        },
+        {
+          "name": "constant.numeric.integer.macaron",
+          "match": "\\b[0-9]+\\b"
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "name": "entity.name.function.macaron",
+          "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)\\b(?=\\s*\\()"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.range.macaron",
+          "match": "\\.\\."
+        },
+        {
+          "name": "keyword.operator.logical.macaron",
+          "match": "&&|\\|\\||!"
+        },
+        {
+          "name": "keyword.operator.comparison.macaron",
+          "match": "==|!=|<=|>=|<|>"
+        },
+        {
+          "name": "keyword.operator.arithmetic.macaron",
+          "match": "[+\\-*/%=]"
+        }
+      ]
+    }
+  }
+}
+</file>

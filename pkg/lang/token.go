@@ -19,6 +19,10 @@ const (
 	TokObj
 	TokChild
 	TokGroup
+	TokImport
+	TokComponent
+	TokSlot
+	TokReplace
 	TokRig
 	TokBone
 	TokAnim
@@ -65,27 +69,31 @@ const (
 )
 
 var keywords = map[string]TokenType{
-	"scene":  TokScene,
-	"camera": TokCamera,
-	"mat":    TokMat,
-	"obj":    TokObj,
-	"child":  TokChild,
-	"group":  TokGroup,
-	"rig":    TokRig,
-	"bone":   TokBone,
-	"anim":   TokAnim,
-	"key":    TokKey,
-	"pose":   TokPose,
-	"ik":     TokIK,
-	"let":    TokLet,
-	"fn":     TokFn,
-	"for":    TokFor,
-	"in":     TokIn,
-	"if":     TokIf,
-	"else":   TokElse,
-	"return": TokReturn,
-	"true":   TokTrue,
-	"false":  TokFalse,
+	"scene":     TokScene,
+	"camera":    TokCamera,
+	"mat":       TokMat,
+	"obj":       TokObj,
+	"child":     TokChild,
+	"group":     TokGroup,
+	"import":    TokImport,
+	"component": TokComponent,
+	"slot":      TokSlot,
+	"replace":   TokReplace,
+	"rig":       TokRig,
+	"bone":      TokBone,
+	"anim":      TokAnim,
+	"key":       TokKey,
+	"pose":      TokPose,
+	"ik":        TokIK,
+	"let":       TokLet,
+	"fn":        TokFn,
+	"for":       TokFor,
+	"in":        TokIn,
+	"if":        TokIf,
+	"else":      TokElse,
+	"return":    TokReturn,
+	"true":      TokTrue,
+	"false":     TokFalse,
 }
 
 func (t TokenType) String() string {
@@ -180,6 +188,7 @@ func (t TokenType) IsNameLike() bool {
 	}
 	switch t {
 	case TokScene, TokCamera, TokMat, TokObj, TokChild, TokGroup,
+		TokImport, TokComponent, TokSlot, TokReplace,
 		TokRig, TokBone, TokAnim, TokKey, TokPose, TokIK:
 		return true
 	}

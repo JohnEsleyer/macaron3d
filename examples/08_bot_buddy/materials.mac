@@ -1,0 +1,30 @@
+// Bot Buddy shared material palette.
+mat body_mat {
+    color: #16b848
+    roughness: 0.45
+    metallic: 0.05
+}
+
+mat armor_mat {
+    color: #1fb865
+    roughness: 0.35
+    metallic: 0.15
+}
+
+mat joint_mat {
+    color: #2b303a
+    roughness: 0.35
+    metallic: 0.25
+}
+
+mat eye_mat {
+    color: #0b0c0e
+    roughness: 0.10
+    metallic: 0.15
+}
+
+mat visor_glow {
+    color: #3be8ff
+    roughness: 0.15
+    metallic: 0.20
+}

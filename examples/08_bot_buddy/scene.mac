@@ -1,4 +1,9 @@
-// Bot Buddy — full procedural character with Idle, Walk, Run, and Jump animations
+// Bot Buddy — fully procedural character assembled with composition.
+//
+// Multi-file layout:
+//   materials.mac          shared PBR material palette
+//   parts/bot_parts.mac    reusable Torso / Head / Arm / Leg / Beacon components
+//   scene.mac              rig, composed character, slot replacement, animations
 scene "Bot Buddy" {
     grid: true
     bg: #1c1d20
@@ -10,38 +15,18 @@ camera {
     fov: 42
 }
 
-// Materials
-mat body_mat {
-    color: #16b848
-    roughness: 0.45
-    metallic: 0.05
-}
+// Aliased import keeps the parts module isolated; only exported components are used.
+import "parts/bot_parts.mac" as bot
 
-mat armor_mat {
-    color: #1fb865
-    roughness: 0.35
-    metallic: 0.15
-}
-
-mat joint_mat {
-    color: #2b303a
-    roughness: 0.35
-    metallic: 0.25
-}
-
-mat eye_mat {
-    color: #0b0c0e
-    roughness: 0.10
-    metallic: 0.15
-}
-
-mat visor_glow {
-    color: #3be8ff
+// Material used for the custom Beacon replacement below.
+mat beacon_glow {
+    color: #ffd166
     roughness: 0.15
     metallic: 0.20
 }
 
-// Skeleton
+// The rig is declared before the composed character because the components
+// attach/skin their parts to this shared skeleton.
 rig "BotRig" {
     bone "Pelvis" {
         head: [0, 0.84, 0]
@@ -110,210 +95,14 @@ rig "BotRig" {
     mirror_bones(from: "_L", to: "_R", axis: X)
 }
 
-// --- Torso & Pelvis ---
-obj "PelvisBlock" = box(0.34, 0.22, 0.26) {
-    at: [0, 0.94, -0.01]
-    material: body_mat
-    rig: BotRig
-    attach(bone: "Pelvis")
-}
+// Assemble the whole robot from reusable components, then customize a slot.
+// Everything inside Buddy is positioned relative to Buddy's local (0, 0, 0).
+obj "Buddy" = bot.Bot(rig_name: "BotRig") {
+    at: [0, 0, 0]
 
-obj "SpineCore" = box(0.28, 0.22, 0.22) {
-    at: [0, 1.14, -0.01]
-    material: joint_mat
-    rig: BotRig
-    attach(bone: "Spine")
-}
-
-obj "Chest" = box(0.50, 0.34, 0.34) {
-    at: [0, 1.39, 0]
-    material: body_mat
-    inset(face: 0, factor: 0.22)
-    extrude(face: 0, dist: 0.03)
-    rig: BotRig
-    attach(bone: "Chest")
-}
-
-obj "ChestCore" = box(0.16, 0.10, 0.04) {
-    at: [0, 1.40, 0.19]
-    material: visor_glow
-    rig: BotRig
-    attach(bone: "Chest")
-}
-
-obj "Backpack" = box(0.30, 0.28, 0.14) {
-    at: [0, 1.38, -0.22]
-    material: armor_mat
-    inset(face: 1, factor: 0.22)
-    extrude(face: 1, dist: 0.03)
-    rig: BotRig
-    attach(bone: "Chest")
-}
-
-// --- Hourglass Neck ---
-obj "NeckLower" = cone(0.14, 0.12, segments: 20) {
-    at: [0, 1.59, 0]
-    material: joint_mat
-    smooth(angle: 60)
-    rig: BotRig
-    attach(bone: "Neck")
-}
-
-obj "NeckRing" = cylinder(0.085, 0.036, segments: 20) {
-    at: [0, 1.635, 0]
-    material: visor_glow
-    smooth(angle: 60)
-    rig: BotRig
-    attach(bone: "Neck")
-}
-
-obj "NeckUpper" = cone(0.14, 0.12, segments: 20) {
-    at: [0, 1.68, 0]
-    rot: [180, 0, 0]
-    material: joint_mat
-    smooth(angle: 60)
-    rig: BotRig
-    attach(bone: "Neck")
-}
-
-// --- Head, Eyes & Antenna ---
-obj "Head" = box(0.42, 0.44, 0.38) {
-    at: [0, 1.94, 0]
-    material: body_mat
-    inset(face: 0, factor: 0.14)
-    extrude(face: 0, dist: -0.02)
-    rig: BotRig
-    attach(bone: "Head")
-}
-
-for ex in [-0.085, 0.085] {
-    obj "Eye_" + ex = sphere(0.048, rings: 12, segments: 16) {
-        at: [ex, 1.96, 0.175]
-        scale: [0.85, 1.40, 0.55]
-        material: eye_mat
-        smooth(angle: 60)
-        rig: BotRig
-        attach(bone: "Head")
-    }
-}
-
-obj "AntennaStem" = cylinder(0.018, 0.16, segments: 10) {
-    at: [0, 2.24, 0]
-    material: joint_mat
-    smooth(angle: 60)
-    rig: BotRig
-    attach(bone: "Head")
-}
-
-obj "AntennaBulb" = sphere(0.042, rings: 10, segments: 12) {
-    at: [0, 2.33, 0]
-    material: visor_glow
-    smooth(angle: 60)
-    rig: BotRig
-    attach(bone: "Head")
-}
-
-// --- Symmetrical Limbs ---
-for side in [1, -1] {
-    let tag = "_L"
-    if side < 0 { tag = "_R" }
-
-    // Arms
-    obj "ShoulderBall" + tag = sphere(0.12, rings: 12, segments: 16) {
-        at: [side * 0.26, 1.42, 0]
-        material: body_mat
-        smooth(angle: 60)
-        rig: BotRig
-        attach(bone: "Shoulder" + tag)
-    }
-    obj "ShoulderCap" + tag = sphere(0.086, rings: 10, segments: 14) {
-        at: [side * 0.36, 1.42, 0]
-        material: joint_mat
-        smooth(angle: 60)
-        rig: BotRig
-        attach(bone: "UpperArm" + tag)
-    }
-    obj "UpperArm" + tag = cylinder(0.068, 0.32, segments: 16) {
-        at: [side * 0.52, 1.42, 0]
-        rot: [0, 0, side * -90]
-        material: body_mat
-        smooth(angle: 60)
-        rig: BotRig
-        attach(bone: "UpperArm" + tag)
-    }
-    obj "Elbow" + tag = sphere(0.082, rings: 10, segments: 14) {
-        at: [side * 0.68, 1.42, 0]
-        material: joint_mat
-        smooth(angle: 60)
-        rig: BotRig
-        attach(bone: "ForeArm" + tag)
-    }
-    obj "ForeArm" + tag = cylinder(0.064, 0.32, segments: 16) {
-        at: [side * 0.84, 1.42, 0]
-        rot: [0, 0, side * -90]
-        material: body_mat
-        smooth(angle: 60)
-        rig: BotRig
-        attach(bone: "ForeArm" + tag)
-    }
-    obj "Wrist" + tag = sphere(0.080, rings: 10, segments: 14) {
-        at: [side * 1.00, 1.42, 0]
-        material: joint_mat
-        smooth(angle: 60)
-        rig: BotRig
-        attach(bone: "Hand" + tag)
-    }
-    for cz in [-0.045, 0.045] {
-        obj "Claw_" + cz + tag = box(0.12, 0.065, 0.045) {
-            at: [side * 1.10, 1.42, cz]
-            material: joint_mat
-            rig: BotRig
-            attach(bone: "Hand" + tag)
-        }
-    }
-
-    // Legs
-    obj "HipJoint" + tag = sphere(0.085, rings: 10, segments: 14) {
-        at: [side * 0.14, 0.84, 0]
-        material: joint_mat
-        smooth(angle: 60)
-        rig: BotRig
-        attach(bone: "Thigh" + tag)
-    }
-    obj "Thigh" + tag = cylinder(0.074, 0.38, segments: 16) {
-        at: [side * 0.14, 0.65, 0]
-        material: body_mat
-        smooth(angle: 60)
-        rig: BotRig
-        attach(bone: "Thigh" + tag)
-    }
-    obj "Knee" + tag = sphere(0.080, rings: 10, segments: 14) {
-        at: [side * 0.14, 0.46, 0]
-        material: joint_mat
-        smooth(angle: 60)
-        rig: BotRig
-        attach(bone: "Shin" + tag)
-    }
-    obj "Shin" + tag = cylinder(0.068, 0.38, segments: 16) {
-        at: [side * 0.14, 0.27, 0]
-        material: body_mat
-        smooth(angle: 60)
-        rig: BotRig
-        attach(bone: "Shin" + tag)
-    }
-    obj "Ankle" + tag = sphere(0.070, rings: 10, segments: 14) {
-        at: [side * 0.14, 0.08, 0]
-        material: joint_mat
-        smooth(angle: 60)
-        rig: BotRig
-        attach(bone: "Foot" + tag)
-    }
-    obj "Foot" + tag = box(0.16, 0.08, 0.26) {
-        at: [side * 0.14, 0.04, 0.05]
-        material: joint_mat
-        rig: BotRig
-        attach(bone: "Foot" + tag)
-    }
+    // Replace the default antenna slot with the Beacon component.
+    // The replacement is positioned relative to the "Head.antenna" slot origin.
+    replace "Head.antenna" = bot.Beacon(rig_name: "BotRig", glow: beacon_glow)
 }
 
 // ============================================================

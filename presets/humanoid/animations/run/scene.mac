@@ -1,0 +1,23 @@
+// Standalone humanoid Run animation project.
+// Swap any body part slot right inside obj "Character":
+//   import "../../torso/armored.mac" as custom_torso
+//   replace "torso" = custom_torso.Torso(rig_name: "BotRig")
+scene "Humanoid — Run" {
+    grid: true
+    bg: #1c1d20
+}
+
+camera {
+    pos: [2.6, 1.5, 3.2]
+    target: [0.0, 1.0, 0.0]
+    fov: 42
+}
+
+import "../../materials.mac"
+import "../../rig.mac"
+import "../../character.mac" as bot
+import "../run.mac"
+
+obj "Character" = bot.Bot(rig_name: "BotRig") {
+    at: [0, 0, 0]
+}

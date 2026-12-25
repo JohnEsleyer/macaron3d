@@ -191,6 +191,77 @@ func (p *Parser) parseStmt(inObj bool) (Stmt, error) {
 		}
 		return ObjStmt{Name: nameExpr, MeshExpr: meshExpr, IsGroup: isGroup, Body: body, Line: t.Line, Col: t.Col}, nil
 
+	case TokImport:
+		p.advance()
+		pathTok, err := p.expect(TokString, "import file path string")
+		if err != nil {
+			return nil, err
+		}
+		alias := ""
+		if p.cur().Type == TokIdent && p.cur().Lit == "as" {
+			p.advance()
+			aliasTok, err := p.expect(TokIdent, "module alias identifier")
+			if err != nil {
+				return nil, err
+			}
+			alias = aliasTok.Lit
+		}
+		return ImportStmt{Path: pathTok.Lit, Alias: alias, Line: t.Line, Col: t.Col}, nil
+
+	case TokComponent:
+		p.advance()
+		id, err := p.expect(TokIdent, "component name")
+		if err != nil {
+			return nil, err
+		}
+		params, defaults, err := p.parseParamList()
+		if err != nil {
+			return nil, err
+		}
+		body, err := p.parseBlock(true)
+		if err != nil {
+			return nil, err
+		}
+		return ComponentStmt{Name: id.Lit, Params: params, ParamDefaults: defaults, Body: body, Line: t.Line, Col: t.Col}, nil
+
+	case TokSlot:
+		p.advance()
+		nameExpr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		var body []Stmt
+		if p.cur().Type == TokLBrace {
+			body, err = p.parseBlock(true)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return SlotStmt{Name: nameExpr, Body: body, Line: t.Line, Col: t.Col}, nil
+
+	case TokReplace:
+		p.advance()
+		targetExpr, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		var valExpr Expr
+		if p.cur().Type == TokAssign {
+			p.advance()
+			valExpr, err = p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+		}
+		var body []Stmt
+		if p.cur().Type == TokLBrace {
+			body, err = p.parseBlock(true)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return ReplaceStmt{Target: targetExpr, Val: valExpr, Body: body, Line: t.Line, Col: t.Col}, nil
+
 	case TokRig:
 		p.advance()
 		nameExpr, err := p.parseExpr()
@@ -284,30 +355,15 @@ func (p *Parser) parseStmt(inObj bool) (Stmt, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := p.expect(TokLParen, "'(' after function name"); err != nil {
-			return nil, err
-		}
-		var params []string
-		for p.cur().Type != TokRParen && p.cur().Type != TokEOF {
-			paramTok, err := p.expect(TokIdent, "parameter name")
-			if err != nil {
-				return nil, err
-			}
-			params = append(params, paramTok.Lit)
-			if p.cur().Type == TokComma {
-				p.advance()
-			} else {
-				break
-			}
-		}
-		if _, err := p.expect(TokRParen, "')'"); err != nil {
+		params, defaults, err := p.parseParamList()
+		if err != nil {
 			return nil, err
 		}
 		body, err := p.parseBlock(inObj)
 		if err != nil {
 			return nil, err
 		}
-		return FnStmt{Name: id.Lit, Params: params, Body: body, Line: t.Line, Col: t.Col}, nil
+		return FnStmt{Name: id.Lit, Params: params, ParamDefaults: defaults, Body: body, Line: t.Line, Col: t.Col}, nil
 
 	case TokReturn:
 		p.advance()
@@ -394,6 +450,39 @@ func (p *Parser) parseStmt(inObj bool) (Stmt, error) {
 		return nil, err
 	}
 	return ExprStmt{Expr: expr}, nil
+}
+
+func (p *Parser) parseParamList() ([]string, []Expr, error) {
+	if _, err := p.expect(TokLParen, "'('"); err != nil {
+		return nil, nil, err
+	}
+	var params []string
+	var defaults []Expr
+	for p.cur().Type != TokRParen && p.cur().Type != TokEOF {
+		paramTok, err := p.expect(TokIdent, "parameter name")
+		if err != nil {
+			return nil, nil, err
+		}
+		var def Expr
+		if p.cur().Type == TokAssign {
+			p.advance()
+			def, err = p.parseExpr()
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+		params = append(params, paramTok.Lit)
+		defaults = append(defaults, def)
+		if p.cur().Type == TokComma {
+			p.advance()
+		} else {
+			break
+		}
+	}
+	if _, err := p.expect(TokRParen, "')'"); err != nil {
+		return nil, nil, err
+	}
+	return params, defaults, nil
 }
 
 func (p *Parser) parseExpr() (Expr, error) { return p.parseRange() }

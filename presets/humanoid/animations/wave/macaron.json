@@ -1,0 +1,7 @@
+{
+  "name": "humanoid_wave",
+  "version": "0.2.0",
+  "created": "2026-01-01T00:00:00Z",
+  "mesh": "wave.glb",
+  "script": "scene.mac"
+}

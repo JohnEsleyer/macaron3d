@@ -8,10 +8,42 @@ import (
 	"github.com/AllenDang/cimgui-go/imgui"
 
 	"macaron/pkg/engine"
+	"macaron/pkg/mesh"
 )
+
+func objectDepth(o *mesh.Object, objects []mesh.Object) int {
+	depth := 0
+	pid := o.ParentID
+	for pid > 0 && depth < 32 {
+		found := false
+		for i := range objects {
+			if objects[i].ID == pid {
+				depth++
+				pid = objects[i].ParentID
+				found = true
+				break
+			}
+		}
+		if !found {
+			break
+		}
+	}
+	return depth
+}
 
 func imRGBA(r, g, b, a float32) uint32 {
 	return imgui.ColorConvertFloat4ToU32(imgui.NewVec4(r, g, b, a))
+}
+
+func drawColorSwatchRow(label string, rgb [3]float32) {
+	pos := imgui.CursorScreenPos()
+	dl := imgui.WindowDrawList()
+	p2 := imgui.NewVec2(pos.X+42, pos.Y+14)
+	dl.AddRectFilledV(pos, p2, imRGBA(rgb[0], rgb[1], rgb[2], 1.0), 3, 0)
+	dl.AddRectV(pos, p2, imRGBA(0.8, 0.85, 0.92, 0.65), 3, 1.0, 0)
+	imgui.Dummy(imgui.NewVec2(48, 16))
+	imgui.SameLine()
+	imgui.TextDisabled(fmt.Sprintf("%s (%.2f, %.2f, %.2f)", label, rgb[0], rgb[1], rgb[2]))
 }
 
 func (v *ViewerTool) DrawUI(ctx *engine.Context) {
@@ -30,13 +62,31 @@ func (v *ViewerTool) DrawUI(ctx *engine.Context) {
 				_ = v.OnExportGLB(ctx)
 			}
 			imgui.Separator()
+			wireOn := v.ShadingIdx == 1
+			if imgui.MenuItemBoolPtr("Wireframe (W)", "", &wireOn) {
+				if wireOn {
+					v.setShadingMode(ctx, 1)
+				} else {
+					v.setShadingMode(ctx, 0)
+				}
+			}
 			imgui.MenuItemBoolPtr("Face/Edge/Vertex Index Probe (I)", "", &v.ShowIndexProbe)
 			imgui.MenuItemBoolPtr("Vertex Normals (N)", "", &v.ShowNormals)
+			if imgui.MenuItemBoolPtr("Skeleton / Bones (B)", "", &v.ShowBones) {
+				if !v.ShowBones && v.BonesOnly {
+					v.BonesOnly = false
+					ctx.HideMeshes = false
+				}
+			}
+			if imgui.MenuItemBoolPtr("Bones Only (O)", "", &v.BonesOnly) {
+				v.setBonesOnly(ctx, v.BonesOnly)
+			}
 			imgui.EndMenu()
 		}
 		if imgui.BeginMenu("Window") {
 			imgui.MenuItemBoolPtr("Scene Outliner", "", &v.ShowOutliner)
 			imgui.MenuItemBoolPtr("Object Inspector", "", &v.ShowInspector)
+			imgui.MenuItemBoolPtr("World Lighting (L)", "", &v.ShowLighting)
 			imgui.MenuItemBoolPtr("Language Quick Reference", "", &v.ShowCodeRef)
 			imgui.Separator()
 			if imgui.MenuItemBool("Toggle Zen Mode (Tab)") {
@@ -79,8 +129,8 @@ func (v *ViewerTool) DrawUI(ctx *engine.Context) {
 					imgui.PushStyleColorVec4(imgui.ColButton, imgui.NewVec4(0.18, 0.20, 0.25, 0.7))
 				}
 				label := fmt.Sprintf("%s (%dv/%df)##obj_%d", o.Name, len(o.Mesh.Vertices), len(o.Mesh.Faces), o.ID)
-				if o.ParentID > 0 {
-					label = "  └ " + label
+				if depth := objectDepth(o, ctx.Objects); depth > 0 {
+					label = strings.Repeat("  ", depth) + "└ " + label
 				}
 				if imgui.Button(label) {
 					ctx.SelID = o.ID
@@ -148,8 +198,40 @@ func (v *ViewerTool) DrawUI(ctx *engine.Context) {
 		}
 		imgui.SetNextWindowSizeV(imgui.NewVec2(290, h), imgui.CondFirstUseEver)
 		if imgui.BeginV("Inspector & Index Probe##viewInsp", &v.ShowInspector, imgui.WindowFlagsNoCollapse) {
+			wireOn := v.ShadingIdx == 1
+			if imgui.Checkbox("Wireframe [W]", &wireOn) {
+				if wireOn {
+					v.setShadingMode(ctx, 1)
+				} else {
+					v.setShadingMode(ctx, 0)
+				}
+			}
+			imgui.SameLine()
+			if imgui.Button("X-Ray") {
+				if v.ShadingIdx == 2 {
+					v.setShadingMode(ctx, 0)
+				} else {
+					v.setShadingMode(ctx, 2)
+				}
+			}
 			imgui.Checkbox("Index Probe [I]", &v.ShowIndexProbe)
 			imgui.Checkbox("Show Normals [N]", &v.ShowNormals)
+			if imgui.Checkbox("Show Bones [B]", &v.ShowBones) {
+				if !v.ShowBones && v.BonesOnly {
+					v.BonesOnly = false
+					ctx.HideMeshes = false
+				}
+			}
+			imgui.SameLine()
+			if imgui.Checkbox("Bones Only [O]", &v.BonesOnly) {
+				v.setBonesOnly(ctx, v.BonesOnly)
+			}
+			if imgui.Button("World Lighting [L]") {
+				v.ShowLighting = !v.ShowLighting
+			}
+			if len(ctx.Rigs) == 0 {
+				imgui.TextDisabled("No rigs in scene — add a rig block to enable skeleton overlay")
+			}
 			imgui.Separator()
 
 			if obj := ctx.ActiveObject(); obj != nil {
@@ -208,6 +290,76 @@ func (v *ViewerTool) DrawUI(ctx *engine.Context) {
 		imgui.End()
 	}
 
+	if v.ShowLighting {
+		imgui.SetNextWindowPosV(imgui.NewVec2(displaySize.X-340, 238), imgui.CondFirstUseEver, imgui.NewVec2(0, 0))
+		imgui.SetNextWindowSizeV(imgui.NewVec2(324, 460), imgui.CondFirstUseEver)
+		if imgui.BeginV("World Lighting##viewLighting", &v.ShowLighting, imgui.WindowFlagsNoCollapse) {
+			imgui.Checkbox("Enable Lighting (uncheck for Flat)", &ctx.Lighting.Enabled)
+			imgui.TextDisabled("Presets:")
+			for i, pName := range []string{"Studio", "Daylight", "Warm", "Cool", "Dramatic", "Flat"} {
+				if i%3 != 0 {
+					imgui.SameLine()
+				}
+				active := v.LightPreset == pName
+				if active {
+					imgui.PushStyleColorVec4(imgui.ColButton, imgui.NewVec4(0.24, 0.45, 0.82, 1.0))
+				}
+				if imgui.Button(pName) {
+					v.applyLightingPreset(ctx, pName)
+				}
+				if active {
+					imgui.PopStyleColor()
+				}
+			}
+			imgui.Separator()
+
+			imgui.SliderFloat("Exposure", &ctx.Lighting.Exposure, 0.5, 2.5)
+
+			imgui.Separator()
+			imgui.TextColored(imgui.NewVec4(0.65, 0.85, 1.0, 1.0), "Ambient Light")
+			imgui.SliderFloat("Strength##amb", &ctx.Lighting.Ambient, 0.0, 1.2)
+			imgui.SliderFloat("R##ambR", &ctx.Lighting.AmbientColor[0], 0.0, 1.0)
+			imgui.SliderFloat("G##ambG", &ctx.Lighting.AmbientColor[1], 0.0, 1.0)
+			imgui.SliderFloat("B##ambB", &ctx.Lighting.AmbientColor[2], 0.0, 1.0)
+			drawColorSwatchRow("Ambient Tint", ctx.Lighting.AmbientColor)
+
+			imgui.Separator()
+			imgui.TextColored(imgui.NewVec4(1.0, 0.86, 0.45, 1.0), "Key Light")
+			imgui.SliderFloat("Intensity##key", &ctx.Lighting.KeyIntensity, 0.0, 2.0)
+			if imgui.SliderFloat("Azimuth##keyAz", &v.KeyAzimuth, -180.0, 180.0) {
+				v.syncLightingDirs(ctx)
+			}
+			if imgui.SliderFloat("Elevation##keyEl", &v.KeyElevation, -85.0, 85.0) {
+				v.syncLightingDirs(ctx)
+			}
+			imgui.SliderFloat("R##keyR", &ctx.Lighting.KeyColor[0], 0.0, 1.0)
+			imgui.SliderFloat("G##keyG", &ctx.Lighting.KeyColor[1], 0.0, 1.0)
+			imgui.SliderFloat("B##keyB", &ctx.Lighting.KeyColor[2], 0.0, 1.0)
+			drawColorSwatchRow("Key Tint", ctx.Lighting.KeyColor)
+
+			imgui.Separator()
+			imgui.TextColored(imgui.NewVec4(0.60, 0.78, 1.0, 1.0), "Fill Light")
+			imgui.SliderFloat("Intensity##fill", &ctx.Lighting.FillIntensity, 0.0, 1.5)
+			if imgui.SliderFloat("Azimuth##fillAz", &v.FillAzimuth, -180.0, 180.0) {
+				v.syncLightingDirs(ctx)
+			}
+			if imgui.SliderFloat("Elevation##fillEl", &v.FillElev, -85.0, 85.0) {
+				v.syncLightingDirs(ctx)
+			}
+			imgui.SliderFloat("R##fillR", &ctx.Lighting.FillColor[0], 0.0, 1.0)
+			imgui.SliderFloat("G##fillG", &ctx.Lighting.FillColor[1], 0.0, 1.0)
+			imgui.SliderFloat("B##fillB", &ctx.Lighting.FillColor[2], 0.0, 1.0)
+			drawColorSwatchRow("Fill Tint", ctx.Lighting.FillColor)
+
+			imgui.Separator()
+			imgui.SliderFloat("Rim / Fresnel", &ctx.Lighting.Fresnel, 0.0, 1.0)
+			if imgui.Button("Reset Studio Defaults") {
+				v.applyLightingPreset(ctx, "Studio")
+			}
+		}
+		imgui.End()
+	}
+
 	if v.ShowCodeRef {
 		imgui.SetNextWindowPosV(imgui.NewVec2(displaySize.X-370, 210), imgui.CondFirstUseEver, imgui.NewVec2(0, 0))
 		imgui.SetNextWindowSizeV(imgui.NewVec2(350, 430), imgui.CondFirstUseEver)
@@ -228,7 +380,7 @@ func (v *ViewerTool) DrawUI(ctx *engine.Context) {
 	}
 
 	if len(ctx.Anims) > 0 {
-		barW := float32(690)
+		barW := float32(810)
 		if barW > displaySize.X-40 {
 			barW = displaySize.X - 40
 		}
@@ -286,7 +438,16 @@ func (v *ViewerTool) DrawUI(ctx *engine.Context) {
 			imgui.SetNextItemWidth(110)
 			imgui.SliderFloat("##speed", &v.PlaybackSpeed, 0.25, 2.0)
 			imgui.SameLine()
-			imgui.Checkbox("Bones [B]", &v.ShowBones)
+			if imgui.Checkbox("Bones [B]", &v.ShowBones) {
+				if !v.ShowBones && v.BonesOnly {
+					v.BonesOnly = false
+					ctx.HideMeshes = false
+				}
+			}
+			imgui.SameLine()
+			if imgui.Checkbox("Only [O]", &v.BonesOnly) {
+				v.setBonesOnly(ctx, v.BonesOnly)
+			}
 
 			maxDur := float32(1)
 			if v.ActiveAnimIdx >= 0 && v.ActiveAnimIdx < len(ctx.Anims) {

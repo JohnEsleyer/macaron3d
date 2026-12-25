@@ -62,12 +62,44 @@ type AssignStmt struct {
 	Col  int
 }
 
-type FnStmt struct {
-	Name   string
-	Params []string
+type ImportStmt struct {
+	Path  string
+	Alias string // optional module namespace alias
+	Line  int
+	Col   int
+}
+
+type ComponentStmt struct {
+	Name          string
+	Params        []string
+	ParamDefaults []Expr
+	Body          []Stmt
+	Line          int
+	Col           int
+}
+
+type SlotStmt struct {
+	Name Expr
+	Body []Stmt
+	Line int
+	Col  int
+}
+
+type ReplaceStmt struct {
+	Target Expr
+	Val    Expr // nil for inline body replacement or clearing a slot
 	Body   []Stmt
 	Line   int
 	Col    int
+}
+
+type FnStmt struct {
+	Name          string
+	Params        []string
+	ParamDefaults []Expr
+	Body          []Stmt
+	Line          int
+	Col           int
 }
 
 type ReturnStmt struct {
@@ -136,24 +168,28 @@ type IKStmt struct {
 	Col  int
 }
 
-func (SceneStmt) stmtNode()  {}
-func (CameraStmt) stmtNode() {}
-func (MatStmt) stmtNode()    {}
-func (ObjStmt) stmtNode()    {}
-func (PropStmt) stmtNode()   {}
-func (LetStmt) stmtNode()    {}
-func (AssignStmt) stmtNode() {}
-func (FnStmt) stmtNode()     {}
-func (ReturnStmt) stmtNode() {}
-func (ForStmt) stmtNode()    {}
-func (IfStmt) stmtNode()     {}
-func (ExprStmt) stmtNode()   {}
-func (RigStmt) stmtNode()    {}
-func (BoneStmt) stmtNode()   {}
-func (AnimStmt) stmtNode()   {}
-func (KeyStmt) stmtNode()    {}
-func (PoseStmt) stmtNode()   {}
-func (IKStmt) stmtNode()     {}
+func (SceneStmt) stmtNode()     {}
+func (CameraStmt) stmtNode()    {}
+func (MatStmt) stmtNode()       {}
+func (ObjStmt) stmtNode()       {}
+func (ImportStmt) stmtNode()    {}
+func (ComponentStmt) stmtNode() {}
+func (SlotStmt) stmtNode()      {}
+func (ReplaceStmt) stmtNode()   {}
+func (PropStmt) stmtNode()      {}
+func (LetStmt) stmtNode()       {}
+func (AssignStmt) stmtNode()    {}
+func (FnStmt) stmtNode()        {}
+func (ReturnStmt) stmtNode()    {}
+func (ForStmt) stmtNode()       {}
+func (IfStmt) stmtNode()        {}
+func (ExprStmt) stmtNode()      {}
+func (RigStmt) stmtNode()       {}
+func (BoneStmt) stmtNode()      {}
+func (AnimStmt) stmtNode()      {}
+func (KeyStmt) stmtNode()       {}
+func (PoseStmt) stmtNode()      {}
+func (IKStmt) stmtNode()        {}
 
 type NumberLit struct {
 	Val  float64

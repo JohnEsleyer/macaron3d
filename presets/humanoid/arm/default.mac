@@ -1,0 +1,63 @@
+// Default humanoid arm: Bot Buddy cylindrical limbs + twin pincer claws.
+import "../materials.mac"
+
+component Arm(
+    side = 1,
+    tag = "_L",
+    rig_name = "BotRig",
+    body = body_mat,
+    joint = joint_mat
+) {
+    child "ShoulderBall" + tag = sphere(0.12, rings: 12, segments: 16) {
+        at: [side * 0.26, 1.42, 0]
+        material: body
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "Shoulder" + tag)
+    }
+    child "ShoulderCap" + tag = sphere(0.086, rings: 10, segments: 14) {
+        at: [side * 0.36, 1.42, 0]
+        material: joint
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "UpperArm" + tag)
+    }
+    child "UpperArm" + tag = cylinder(0.068, 0.32, segments: 16) {
+        at: [side * 0.52, 1.42, 0]
+        rot: [0, 0, side * -90]
+        material: body
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "UpperArm" + tag)
+    }
+    child "Elbow" + tag = sphere(0.082, rings: 10, segments: 14) {
+        at: [side * 0.68, 1.42, 0]
+        material: joint
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "ForeArm" + tag)
+    }
+    child "ForeArm" + tag = cylinder(0.064, 0.32, segments: 16) {
+        at: [side * 0.84, 1.42, 0]
+        rot: [0, 0, side * -90]
+        material: body
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "ForeArm" + tag)
+    }
+    child "Wrist" + tag = sphere(0.080, rings: 10, segments: 14) {
+        at: [side * 1.00, 1.42, 0]
+        material: joint
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "Hand" + tag)
+    }
+    for cz in [-0.045, 0.045] {
+        child "Claw_" + cz + tag = box(0.12, 0.065, 0.045) {
+            at: [side * 1.10, 1.42, cz]
+            material: joint
+            rig: rig_name
+            attach(bone: "Hand" + tag)
+        }
+    }
+}

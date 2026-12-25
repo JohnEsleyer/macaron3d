@@ -1,0 +1,129 @@
+// Reusable humanoid Jump clip (1.2s one-shot: crouch -> launch -> tuck -> land).
+import "../rig.mac"
+
+anim "Jump" {
+    rig: BotRig
+    fps: 30
+    duration: 1.2
+    loop: false
+
+    key 0.0 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0, 0], rot: [0, 0, 0] }
+        pose "Spine" { rot: [0, 0, 0] }
+        pose "Chest" { rot: [0, 0, 0] }
+        pose "Head" { rot: [0, 0, 0] }
+        pose "UpperArm_L" { rot: [0, 0, -72] }
+        pose "ForeArm_L" { rot: [14, 0, -6] }
+        pose "UpperArm_R" { rot: [0, 0, 72] }
+        pose "ForeArm_R" { rot: [14, 0, 6] }
+        pose "Thigh_L" { rot: [0, 0, 0] }
+        pose "Shin_L" { rot: [0, 0, 0] }
+        pose "Foot_L" { rot: [0, 0, 0] }
+        pose "Thigh_R" { rot: [0, 0, 0] }
+        pose "Shin_R" { rot: [0, 0, 0] }
+        pose "Foot_R" { rot: [0, 0, 0] }
+    }
+    key 0.20 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, -0.19, 0], rot: [4, 0, 0] }
+        pose "Spine" { rot: [18, 0, 0] }
+        pose "Chest" { rot: [14, 0, 0] }
+        pose "Head" { rot: [-16, 0, 0] }
+        pose "UpperArm_L" { rot: [-38, 0, -68] }
+        pose "ForeArm_L" { rot: [28, 0, -6] }
+        pose "UpperArm_R" { rot: [-38, 0, 68] }
+        pose "ForeArm_R" { rot: [28, 0, 6] }
+        pose "Thigh_L" { rot: [48, 0, 0] }
+        pose "Shin_L" { rot: [-88, 0, 0] }
+        pose "Foot_L" { rot: [36, 0, 0] }
+        pose "Thigh_R" { rot: [48, 0, 0] }
+        pose "Shin_R" { rot: [-88, 0, 0] }
+        pose "Foot_R" { rot: [36, 0, 0] }
+    }
+    key 0.36 {
+        ease: "ease_out"
+        pose "Pelvis" { pos: [0, 0.08, 0], rot: [-4, 0, 0] }
+        pose "Spine" { rot: [-6, 0, 0] }
+        pose "Chest" { rot: [-4, 0, 0] }
+        pose "Head" { rot: [6, 0, 0] }
+        pose "UpperArm_L" { rot: [55, 0, -55] }
+        pose "ForeArm_L" { rot: [20, 0, -6] }
+        pose "UpperArm_R" { rot: [55, 0, 55] }
+        pose "ForeArm_R" { rot: [20, 0, 6] }
+        pose "Thigh_L" { rot: [-8, 0, 0] }
+        pose "Shin_L" { rot: [-6, 0, 0] }
+        pose "Foot_L" { rot: [44, 0, 0] }
+        pose "Thigh_R" { rot: [-8, 0, 0] }
+        pose "Shin_R" { rot: [-6, 0, 0] }
+        pose "Foot_R" { rot: [44, 0, 0] }
+    }
+    key 0.62 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0.58, 0], rot: [6, 0, 0] }
+        pose "Spine" { rot: [10, 0, 0] }
+        pose "Chest" { rot: [6, 0, 0] }
+        pose "Head" { rot: [-8, 0, 0] }
+        pose "UpperArm_L" { rot: [38, 0, -35] }
+        pose "ForeArm_L" { rot: [52, 0, -10] }
+        pose "UpperArm_R" { rot: [38, 0, 35] }
+        pose "ForeArm_R" { rot: [52, 0, 10] }
+        pose "Thigh_L" { rot: [58, 0, 0] }
+        pose "Shin_L" { rot: [-92, 0, 0] }
+        pose "Foot_L" { rot: [-18, 0, 0] }
+        pose "Thigh_R" { rot: [42, 0, 0] }
+        pose "Shin_R" { rot: [-78, 0, 0] }
+        pose "Foot_R" { rot: [-18, 0, 0] }
+    }
+    key 0.86 {
+        ease: "ease_in"
+        pose "Pelvis" { pos: [0, 0.14, 0], rot: [4, 0, 0] }
+        pose "Spine" { rot: [6, 0, 0] }
+        pose "Chest" { rot: [4, 0, 0] }
+        pose "Head" { rot: [-6, 0, 0] }
+        pose "UpperArm_L" { rot: [12, 0, -48] }
+        pose "ForeArm_L" { rot: [30, 0, -8] }
+        pose "UpperArm_R" { rot: [12, 0, 48] }
+        pose "ForeArm_R" { rot: [30, 0, 8] }
+        pose "Thigh_L" { rot: [18, 0, 0] }
+        pose "Shin_L" { rot: [-26, 0, 0] }
+        pose "Foot_L" { rot: [12, 0, 0] }
+        pose "Thigh_R" { rot: [18, 0, 0] }
+        pose "Shin_R" { rot: [-26, 0, 0] }
+        pose "Foot_R" { rot: [12, 0, 0] }
+    }
+    key 0.98 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, -0.16, 0], rot: [4, 0, 0] }
+        pose "Spine" { rot: [16, 0, 0] }
+        pose "Chest" { rot: [10, 0, 0] }
+        pose "Head" { rot: [-14, 0, 0] }
+        pose "UpperArm_L" { rot: [-22, 0, -64] }
+        pose "ForeArm_L" { rot: [34, 0, -6] }
+        pose "UpperArm_R" { rot: [-22, 0, 64] }
+        pose "ForeArm_R" { rot: [34, 0, 6] }
+        pose "Thigh_L" { rot: [44, 0, 0] }
+        pose "Shin_L" { rot: [-82, 0, 0] }
+        pose "Foot_L" { rot: [34, 0, 0] }
+        pose "Thigh_R" { rot: [44, 0, 0] }
+        pose "Shin_R" { rot: [-82, 0, 0] }
+        pose "Foot_R" { rot: [34, 0, 0] }
+    }
+    key 1.2 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0, 0], rot: [0, 0, 0] }
+        pose "Spine" { rot: [0, 0, 0] }
+        pose "Chest" { rot: [0, 0, 0] }
+        pose "Head" { rot: [0, 0, 0] }
+        pose "UpperArm_L" { rot: [0, 0, -72] }
+        pose "ForeArm_L" { rot: [14, 0, -6] }
+        pose "UpperArm_R" { rot: [0, 0, 72] }
+        pose "ForeArm_R" { rot: [14, 0, 6] }
+        pose "Thigh_L" { rot: [0, 0, 0] }
+        pose "Shin_L" { rot: [0, 0, 0] }
+        pose "Foot_L" { rot: [0, 0, 0] }
+        pose "Thigh_R" { rot: [0, 0, 0] }
+        pose "Shin_R" { rot: [0, 0, 0] }
+        pose "Foot_R" { rot: [0, 0, 0] }
+    }
+}

@@ -1,0 +1,60 @@
+// Reusable humanoid Wave clip (1.4s loop).
+import "../rig.mac"
+
+anim "Wave" {
+    rig: BotRig
+    fps: 30
+    duration: 1.4
+    loop: true
+
+    key 0.0 {
+        ease: "smooth"
+        pose "Spine" { rot: [0, 0, -4] }
+        pose "Head" { rot: [0, -8, 4] }
+        pose "UpperArm_L" { rot: [0, 0, -72] }
+        pose "ForeArm_L" { rot: [14, 0, -6] }
+        pose "UpperArm_R" { rot: [-10, 0, -45] }
+        pose "ForeArm_R" { rot: [0, 0, -55] }
+        pose "Hand_R" { rot: [0, 0, -15] }
+    }
+    key 0.35 {
+        ease: "smooth"
+        pose "Spine" { rot: [0, 0, -6] }
+        pose "Head" { rot: [0, -10, 6] }
+        pose "UpperArm_L" { rot: [0, 0, -72] }
+        pose "ForeArm_L" { rot: [14, 0, -6] }
+        pose "UpperArm_R" { rot: [-10, 0, -50] }
+        pose "ForeArm_R" { rot: [0, 0, -25] }
+        pose "Hand_R" { rot: [0, 0, 15] }
+    }
+    key 0.7 {
+        ease: "smooth"
+        pose "Spine" { rot: [0, 0, -4] }
+        pose "Head" { rot: [0, -8, 4] }
+        pose "UpperArm_L" { rot: [0, 0, -72] }
+        pose "ForeArm_L" { rot: [14, 0, -6] }
+        pose "UpperArm_R" { rot: [-10, 0, -45] }
+        pose "ForeArm_R" { rot: [0, 0, -60] }
+        pose "Hand_R" { rot: [0, 0, -18] }
+    }
+    key 1.05 {
+        ease: "smooth"
+        pose "Spine" { rot: [0, 0, -6] }
+        pose "Head" { rot: [0, -10, 6] }
+        pose "UpperArm_L" { rot: [0, 0, -72] }
+        pose "ForeArm_L" { rot: [14, 0, -6] }
+        pose "UpperArm_R" { rot: [-10, 0, -50] }
+        pose "ForeArm_R" { rot: [0, 0, -25] }
+        pose "Hand_R" { rot: [0, 0, 15] }
+    }
+    key 1.4 {
+        ease: "smooth"
+        pose "Spine" { rot: [0, 0, -4] }
+        pose "Head" { rot: [0, -8, 4] }
+        pose "UpperArm_L" { rot: [0, 0, -72] }
+        pose "ForeArm_L" { rot: [14, 0, -6] }
+        pose "UpperArm_R" { rot: [-10, 0, -45] }
+        pose "ForeArm_R" { rot: [0, 0, -55] }
+        pose "Hand_R" { rot: [0, 0, -15] }
+    }
+}

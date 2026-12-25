@@ -100,32 +100,68 @@ func (e *Editor) drawTopBar(sw float32) {
 }
 
 func (e *Editor) drawSidebar(sw, sh float32) {
-	if !e.ShowSidebar {
-		return
-	}
 	th := vividTheme
 	mp := rl.GetMousePosition()
-	sbH := sh - topBarHeight - statusBarHeight
 
+	// Collapsed state: draw a sleek '>' expand tab at the left edge.
+	if !e.ShowSidebar {
+		tx, ty, tw, thH := e.sidebarToggleRect()
+		hov := mp.X >= tx && mp.X <= tx+tw && mp.Y >= ty && mp.Y <= ty+thH
+		bg := th.sidebarBg
+		if hov {
+			bg = th.sidebarHover
+		}
+		rl.DrawRectangle(int32(tx), int32(ty), int32(tw), int32(thH), bg)
+		rl.DrawRectangleLines(int32(tx), int32(ty), int32(tw), int32(thH), th.gutterBorder)
+		e.drawText(">", tx+5, ty+7, 13, th.accent)
+		return
+	}
+
+	sbH := sh - topBarHeight - statusBarHeight
 	rl.DrawRectangle(0, int32(topBarHeight), int32(e.SidebarWidth), int32(sbH), th.sidebarBg)
 	rl.DrawLine(int32(e.SidebarWidth)-1, int32(topBarHeight), int32(e.SidebarWidth)-1, int32(sh-statusBarHeight), th.gutterBorder)
 
 	projName := strings.ToUpper(filepath.Base(e.ProjectRoot))
-	if len(projName) > 22 {
-		projName = projName[:19] + "..."
+	if len(projName) > 18 {
+		projName = projName[:15] + "..."
 	}
 	e.drawText(projName, 12, topBarHeight+8, 12, th.textDim)
+
+	// '<' collapse toggle button in the sidebar header.
+	tx, ty, tw, thH := e.sidebarToggleRect()
+	hovToggle := mp.X >= tx && mp.X <= tx+tw && mp.Y >= ty && mp.Y <= ty+thH
+	tBg := th.btnBg
+	if hovToggle {
+		tBg = th.btnHover
+	}
+	rl.DrawRectangle(int32(tx), int32(ty), int32(tw), int32(thH), tBg)
+	rl.DrawRectangleLines(int32(tx), int32(ty), int32(tw), int32(thH), th.btnBorder)
+	e.drawText("<", tx+7, ty+3, 13, th.text)
+
 	rl.DrawLine(10, int32(topBarHeight+26), int32(e.SidebarWidth)-10, int32(topBarHeight+26), th.gutterBorder)
 
-	rowH := float32(26)
-	curBase := filepath.Base(e.FilePath)
-	for i, name := range e.Files {
-		ry := topBarHeight + 30 + float32(i)*rowH
-		if ry+rowH > sh-statusBarHeight {
+	listTop := topBarHeight + 30
+	listH := sh - statusBarHeight - listTop
+	if listH < 10 {
+		return
+	}
+	rowH := float32(24)
+	curRel := ""
+	if rel, err := filepath.Rel(e.ProjectRoot, e.FilePath); err == nil {
+		curRel = filepath.ToSlash(rel)
+	}
+
+	rl.BeginScissorMode(0, int32(listTop), int32(e.SidebarWidth)-1, int32(listH))
+	for i, row := range e.SidebarRows {
+		ry := listTop + float32(i)*rowH - e.SidebarScroll
+		if ry+rowH < listTop {
+			continue
+		}
+		if ry > sh-statusBarHeight {
 			break
 		}
-		isActive := name == curBase
-		isHover := mp.X >= 0 && mp.X < e.SidebarWidth && mp.Y >= ry && mp.Y < ry+rowH
+		isActive := !row.isDir && row.relPath == curRel
+		isHover := mp.X >= 0 && mp.X < e.SidebarWidth && mp.Y >= listTop && mp.Y < sh-statusBarHeight && mp.Y >= ry && mp.Y < ry+rowH
 		if isActive {
 			rl.DrawRectangle(0, int32(ry), int32(e.SidebarWidth)-1, int32(rowH), th.sidebarAct)
 			rl.DrawRectangle(0, int32(ry), 3, int32(rowH), th.accent)
@@ -133,20 +169,71 @@ func (e *Editor) drawSidebar(sw, sh float32) {
 			rl.DrawRectangle(0, int32(ry), int32(e.SidebarWidth)-1, int32(rowH), th.sidebarHover)
 		}
 
-		dotCol := th.accentPink
-		if strings.ToLower(filepath.Ext(name)) != ".mac" {
-			dotCol = th.textDim
+		// Subtle vertical indent guide lines.
+		for d := 0; d < row.depth; d++ {
+			gx := int32(14 + d*14)
+			rl.DrawLine(gx, int32(ry), gx, int32(ry+rowH), th.gutterBorder)
 		}
-		rl.DrawCircle(16, int32(ry+rowH*0.5), 3.5, dotCol)
-		label := name
-		if len(label) > 22 {
-			label = label[:19] + "..."
+
+		baseX := float32(10 + row.depth*14)
+		cy := ry + rowH*0.5
+
+		if row.isDir {
+			// Crisp vector fold chevron (no font-glyph dependency).
+			if row.expanded {
+				rl.DrawTriangle(
+					rl.Vector2{X: baseX, Y: cy - 3},
+					rl.Vector2{X: baseX + 4, Y: cy + 3},
+					rl.Vector2{X: baseX + 8, Y: cy - 3},
+					th.textDim,
+				)
+			} else {
+				rl.DrawTriangle(
+					rl.Vector2{X: baseX + 2, Y: cy - 4},
+					rl.Vector2{X: baseX + 2, Y: cy + 4},
+					rl.Vector2{X: baseX + 7, Y: cy},
+					th.textDim,
+				)
+			}
+			// Mini folder icon.
+			fx := int32(baseX + 12)
+			fy := int32(cy - 4)
+			rl.DrawRectangle(fx, fy-2, 5, 2, th.warnAmber)
+			rl.DrawRectangle(fx, fy, 11, 8, th.warnAmber)
+			label := row.name
+			if len(label) > 18 {
+				label = label[:15] + "..."
+			}
+			e.drawText(label, baseX+28, ry+5, 13, th.text)
+		} else {
+			dotCol := th.accentPink
+			if strings.ToLower(filepath.Ext(row.name)) != ".mac" {
+				dotCol = th.textDim
+			}
+			rl.DrawCircle(int32(baseX+10), int32(cy), 3.2, dotCol)
+			label := row.name
+			if len(label) > 19 {
+				label = label[:16] + "..."
+			}
+			txtCol := th.text
+			if !isActive {
+				txtCol = th.textDim
+			}
+			e.drawText(label, baseX+20, ry+5, 13, txtCol)
 		}
-		txtCol := th.text
-		if !isActive {
-			txtCol = th.textDim
+	}
+	rl.EndScissorMode()
+
+	// Subtle sidebar scrollbar when overflowing.
+	if maxSB := e.sidebarScrollMax(sh); maxSB > 0 {
+		trackX := int32(e.SidebarWidth - 5)
+		contentH := float32(len(e.SidebarRows))*rowH + 8
+		thumbH := listH * (listH / contentH)
+		if thumbH < 20 {
+			thumbH = 20
 		}
-		e.drawText(label, 28, ry+6, 13, txtCol)
+		thumbY := listTop + (e.SidebarScroll/maxSB)*(listH-thumbH)
+		rl.DrawRectangle(trackX, int32(thumbY), 3, int32(thumbH), th.scrollThumb)
 	}
 }
 

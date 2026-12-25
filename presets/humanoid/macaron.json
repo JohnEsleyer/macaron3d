@@ -1,0 +1,89 @@
+{
+  "name": "humanoid_bot_buddy",
+  "version": "0.2.0",
+  "created": "2026-01-01T00:00:00Z",
+  "mesh": "bot_buddy.glb",
+  "script": "scene.mac",
+  "materials": {
+    "Chest": {
+      "texture": "textures/chest.png",
+      "color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "opacity": 1
+    },
+    "Elbow_L": {
+      "texture": "textures/elbow_l.png",
+      "color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "opacity": 1
+    },
+    "Elbow_R": {
+      "texture": "textures/elbow_r.png",
+      "color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "opacity": 1
+    },
+    "HelmetBase": {
+      "texture": "textures/helmetbase.png",
+      "color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "opacity": 1
+    },
+    "PelvisBlock": {
+      "texture": "textures/pelvisblock.png",
+      "color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "opacity": 1
+    },
+    "Thigh_L": {
+      "texture": "textures/thigh_l.png",
+      "color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "opacity": 1
+    },
+    "UpperArm_R": {
+      "texture": "textures/upperarm_r.png",
+      "color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "opacity": 1
+    },
+    "VisorBand": {
+      "texture": "textures/visorband.png",
+      "color": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "opacity": 1
+    }
+  }
+}

@@ -1,0 +1,43 @@
+// Alternate humanoid head: Bot Buddy box head with top antenna.
+import "../materials.mac"
+
+component Head(
+    rig_name = "BotRig",
+    body = body_mat,
+    joint = joint_mat,
+    eye = eye_mat,
+    glow = visor_glow
+) {
+    child "HeadShell" = box(0.42, 0.44, 0.38) {
+        at: [0, 1.94, 0]
+        material: body
+        inset(face: 0, factor: 0.14)
+        extrude(face: 0, dist: -0.02)
+        rig: rig_name
+        attach(bone: "Head")
+    }
+    for ex in [-0.085, 0.085] {
+        child "Eye_" + ex = sphere(0.048, rings: 12, segments: 16) {
+            at: [ex, 1.96, 0.175]
+            scale: [0.85, 1.40, 0.55]
+            material: eye
+            smooth(angle: 60)
+            rig: rig_name
+            attach(bone: "Head")
+        }
+    }
+    child "AntennaStem" = cylinder(0.018, 0.16, segments: 10) {
+        at: [0, 2.24, 0]
+        material: joint
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "Head")
+    }
+    child "AntennaBulb" = sphere(0.042, rings: 10, segments: 12) {
+        at: [0, 2.33, 0]
+        material: glow
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "Head")
+    }
+}

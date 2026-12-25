@@ -1,0 +1,24 @@
+// Standalone humanoid Jump animation project.
+// Swap any body part slot right inside obj "Character":
+//   import "../../leg/boot.mac" as custom_leg
+//   replace "leg_l" = custom_leg.Leg(side: 1, tag: "_L", rig_name: "BotRig")
+//   replace "leg_r" = custom_leg.Leg(side: -1, tag: "_R", rig_name: "BotRig")
+scene "Humanoid — Jump" {
+    grid: true
+    bg: #1c1d20
+}
+
+camera {
+    pos: [2.6, 1.6, 3.6]
+    target: [0.0, 1.15, 0.0]
+    fov: 44
+}
+
+import "../../materials.mac"
+import "../../rig.mac"
+import "../../character.mac" as bot
+import "../jump.mac"
+
+obj "Character" = bot.Bot(rig_name: "BotRig") {
+    at: [0, 0, 0]
+}

@@ -70,12 +70,50 @@
   "Function": {
     "prefix": "fn",
     "body": [
-      "fn ${1:name}(${2:arg}) {",
+      "fn ${1:name}(${2:arg}, ${3:option} = ${4:default}) {",
       "    $0",
-      "    return ${3:value}",
+      "    return ${5:value}",
       "}"
     ],
-    "description": "Define a reusable scene function"
+    "description": "Define a reusable scene function with optional default parameters"
+  },
+  "Import": {
+    "prefix": "import",
+    "body": [
+      "import \"${1:parts/part.mac}\"${2: as ${3:alias}}",
+      "$0"
+    ],
+    "description": "Import another .mac file (optionally into an isolated module alias)"
+  },
+  "Component": {
+    "prefix": "component",
+    "body": [
+      "component ${1:Name}(${2:radius} = ${3:0.5}) {",
+      "    child \"${4:Main}\" = ${5:box(1, 1, 1)} {",
+      "        $0",
+      "    }",
+      "}"
+    ],
+    "description": "Define a reusable, parameterized composable object hierarchy"
+  },
+  "Slot": {
+    "prefix": "slot",
+    "body": [
+      "slot \"${1:name}\" {",
+      "    $0",
+      "}"
+    ],
+    "description": "Declare a replaceable named anchor point with optional default children"
+  },
+  "Replace": {
+    "prefix": "replace",
+    "body": [
+      "replace \"${1:slot_name}\" = ${2:box(1, 1, 1)} {",
+      "    at: [${3:0}, ${4:0}, ${5:0}]",
+      "    $0",
+      "}"
+    ],
+    "description": "Replace a slot or named child inside a composed object"
   },
   "If Block": {
     "prefix": "if",

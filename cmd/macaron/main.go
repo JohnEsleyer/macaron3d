@@ -21,9 +21,10 @@ Usage:
   macaron init <name>              Create a new project (macaron.json + scene.mac)
   macaron check [file|dir|dev]     Validate a .mac scene and print mesh statistics
   macaron build [file|dir|dev]     Compile a .mac scene to OBJ, GLB, or glTF
-  macaron watch [file|dir|dev]     Rebuild automatically whenever the scene changes
+  macaron watch [file|dir|dev]     Rebuild automatically whenever the scene or any imported file changes
   macaron view  [file|dir|dev]     Launch the live-preview viewer (macaron-view)
   macaron code  [file|dir|dev]     Launch the custom .mac code editor (macaron-code)
+  macaron uv    [file|dir|dev]     Launch the UV, material & texture paint tool (macaron-uv)
   macaron status [path|dev]        Show project manifest and script information
   macaron doctor [path|dev]        Validate project layout
   macaron dev                      Show status for the playground/ project
@@ -74,13 +75,9 @@ func resolveScriptAndProject(arg string) (string, *project.Project) {
 }
 
 func compileScript(path string) (*lang.SceneResult, error) {
-	data, err := os.ReadFile(path)
+	res, err := lang.CompileFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
-	}
-	res, err := lang.CompileWithDir(string(data), filepath.Dir(path))
-	if err != nil {
-		return nil, fmt.Errorf("%s:%v", path, err)
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return res, nil
 }
@@ -109,30 +106,65 @@ func exportCompiledScene(outPath string, res *lang.SceneResult, assetRoot string
 	}
 }
 
-// runWatchLoop polls the scene script for changes and re-exports on save.
-// It deliberately mirrors macaron-view's lightweight 150ms os.Stat polling so
-// it stays dependency-free and works on every platform.
+type watchFileStat struct {
+	mod    time.Time
+	size   int64
+	exists bool
+}
+
+func statWatchFile(path string) watchFileStat {
+	st, err := os.Stat(path)
+	if err != nil {
+		return watchFileStat{}
+	}
+	return watchFileStat{mod: st.ModTime(), size: st.Size(), exists: true}
+}
+
+// runWatchLoop polls the scene script and every transitively imported file for
+// changes, re-exporting on save. It deliberately mirrors macaron-view's
+// lightweight 150ms os.Stat polling so it stays dependency-free and works on
+// every platform.
 func runWatchLoop(scriptPath string, proj *project.Project, outPath string) {
-	var lastMod time.Time
-	var lastSize int64
+	var scriptStat watchFileStat
+	trackedDeps := []string{}
+	depStats := make(map[string]watchFileStat)
 	fmt.Printf("Watching %s -> %s (Ctrl+C to stop)\n", scriptPath, outPath)
 
 	for {
-		st, err := os.Stat(scriptPath)
-		if err == nil && (!st.ModTime().Equal(lastMod) || st.Size() != lastSize) {
-			lastMod = st.ModTime()
-			lastSize = st.Size()
+		curScript := statWatchFile(scriptPath)
+		changed := curScript != scriptStat
+		if !changed {
+			for _, dep := range trackedDeps {
+				cur := statWatchFile(dep)
+				if prev, ok := depStats[dep]; !ok || prev != cur {
+					changed = true
+					break
+				}
+			}
+		}
 
-			start := time.Now()
-			res, cerr := compileScript(scriptPath)
-			if cerr != nil {
-				fmt.Fprintf(os.Stderr, "[watch] compile error: %v\n", cerr)
-			} else if eerr := exportCompiledScene(outPath, res, proj.Root); eerr != nil {
-				fmt.Fprintf(os.Stderr, "[watch] export error: %v\n", eerr)
-			} else {
-				verts, faces := stats(res)
-				fmt.Printf("[watch] built %s (%d objs, %d verts, %d faces) in %.1fms\n",
-					outPath, len(res.Objects), verts, faces, float64(time.Since(start).Microseconds())/1000.0)
+		if changed {
+			scriptStat = curScript
+			for _, dep := range trackedDeps {
+				depStats[dep] = statWatchFile(dep)
+			}
+			if curScript.exists {
+				start := time.Now()
+				res, cerr := compileScript(scriptPath)
+				if cerr != nil {
+					fmt.Fprintf(os.Stderr, "[watch] compile error: %v\n", cerr)
+				} else if eerr := exportCompiledScene(outPath, res, proj.Root); eerr != nil {
+					fmt.Fprintf(os.Stderr, "[watch] export error: %v\n", eerr)
+				} else {
+					verts, faces := stats(res)
+					fmt.Printf("[watch] built %s (%d objs, %d verts, %d faces) in %.1fms\n",
+						outPath, len(res.Objects), verts, faces, float64(time.Since(start).Microseconds())/1000.0)
+					trackedDeps = res.Dependencies
+					depStats = make(map[string]watchFileStat, len(trackedDeps))
+					for _, dep := range trackedDeps {
+						depStats[dep] = statWatchFile(dep)
+					}
+				}
 			}
 		}
 		time.Sleep(150 * time.Millisecond)
@@ -312,6 +344,12 @@ func main() {
 	case "code":
 		if err := launchSibling("macaron-code", os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "failed to launch macaron-code:", err)
+			os.Exit(1)
+		}
+
+	case "uv":
+		if err := launchSibling("macaron-uv", os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "failed to launch macaron-uv:", err)
 			os.Exit(1)
 		}
 

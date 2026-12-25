@@ -15,17 +15,23 @@ import (
 	"macaron/pkg/io"
 	"macaron/pkg/lang"
 	"macaron/pkg/mesh"
+	"macaron/pkg/project"
+	"macaron/pkg/render"
 )
 
 func (v *ViewerTool) Init(ctx *engine.Context) error {
 	v.ShowOutliner = true
 	v.ShowInspector = true
 	v.ShowCodeRef = false
+	v.ShowLighting = false
 	v.ShowIndexProbe = true
 	v.HoveredEdge = -1
 	v.HoveredVert = -1
 	v.ShadingIdx = 0
 	v.ShowBones = true
+	v.BonesOnly = false
+	v.LightPreset = "Studio"
+	v.syncAnglesFromLighting(ctx.Lighting)
 	v.ActiveAnimIdx = -1
 	v.Playing = false
 	v.AnimTime = 0
@@ -33,6 +39,7 @@ func (v *ViewerTool) Init(ctx *engine.Context) error {
 	v.LoopAnim = true
 	v.SelectedRig = -1
 	v.SelectedBone = -1
+	v.TexStats = make(map[string]fileStat)
 
 	if v.ScriptOverride != "" {
 		v.ScriptPath = v.ScriptOverride
@@ -65,13 +72,49 @@ func (v *ViewerTool) Update(ctx *engine.Context, dt float32) {
 	v.PollTimer += dt
 	if v.PollTimer >= 0.15 {
 		v.PollTimer = 0
+		changed := false
 		if st, err := os.Stat(v.ScriptPath); err == nil {
 			if !st.ModTime().Equal(v.LastModTime) || st.Size() != v.LastSize {
-				v.reloadScript(ctx, false, false)
+				changed = true
 			}
 		} else if v.CompileError == "" {
 			v.CompileError = fmt.Sprintf("Script not found: %s", v.ScriptPath)
 			ctx.SetStatus("Scene script not found")
+		}
+		if !changed {
+			for _, dep := range v.Dependencies {
+				prev, ok := v.DepStats[dep]
+				if st, err := os.Stat(dep); err == nil {
+					if !ok || !st.ModTime().Equal(prev.mod) || st.Size() != prev.size {
+						changed = true
+						break
+					}
+				} else if ok {
+					changed = true
+					break
+				}
+			}
+		}
+		if !changed && ctx.Project != nil {
+			mp := filepath.Join(ctx.Project.Root, "macaron.json")
+			if st, err := os.Stat(mp); err == nil {
+				if !st.ModTime().Equal(v.ManifestStat.mod) || st.Size() != v.ManifestStat.size {
+					changed = true
+				}
+			}
+		}
+		if !changed && len(v.TexStats) > 0 {
+			for tp, prev := range v.TexStats {
+				if st, err := os.Stat(tp); err == nil {
+					if !st.ModTime().Equal(prev.mod) || st.Size() != prev.size {
+						changed = true
+						break
+					}
+				}
+			}
+		}
+		if changed {
+			v.reloadScript(ctx, false, false)
 		}
 	}
 
@@ -83,17 +126,12 @@ func (v *ViewerTool) Update(ctx *engine.Context, dt float32) {
 		case rl.IsKeyPressed(rl.KeyF5):
 			v.reloadScript(ctx, false, false)
 		case ctx.IsKeyTriggered(rl.KeyZ):
-			v.ShadingIdx = (v.ShadingIdx + 1) % 3
-			switch v.ShadingIdx {
-			case 0:
-				ctx.RenderMode = engine.RenderModeDefault
-				v.showBanner("Shading: Studio shaded")
-			case 1:
-				ctx.RenderMode = engine.RenderModeWireframe
-				v.showBanner("Shading: Wireframe")
-			case 2:
-				ctx.RenderMode = engine.RenderModeXRay
-				v.showBanner("Shading: X-Ray")
+			v.setShadingMode(ctx, (v.ShadingIdx+1)%3)
+		case ctx.IsKeyTriggered(rl.KeyW):
+			if v.ShadingIdx == 1 {
+				v.setShadingMode(ctx, 0)
+			} else {
+				v.setShadingMode(ctx, 1)
 			}
 		case ctx.IsKeyTriggered(rl.KeyI):
 			v.ShowIndexProbe = !v.ShowIndexProbe
@@ -107,7 +145,18 @@ func (v *ViewerTool) Update(ctx *engine.Context, dt float32) {
 			v.focusCamera(ctx)
 		case ctx.IsKeyTriggered(rl.KeyB):
 			v.ShowBones = !v.ShowBones
-			v.showBanner(fmt.Sprintf("Bones: %v", v.ShowBones))
+			if !v.ShowBones && v.BonesOnly {
+				v.BonesOnly = false
+			}
+			if len(ctx.Rigs) == 0 {
+				v.showBanner(fmt.Sprintf("Bones: %v (no rigs in scene)", v.ShowBones))
+			} else {
+				v.showBanner(fmt.Sprintf("Bones: %v", v.ShowBones))
+			}
+		case ctx.IsKeyTriggered(rl.KeyO):
+			v.setBonesOnly(ctx, !v.BonesOnly)
+		case ctx.IsKeyTriggered(rl.KeyL):
+			v.ShowLighting = !v.ShowLighting
 		case ctx.IsKeyTriggered(rl.KeySpace):
 			v.Playing = !v.Playing
 			if v.ActiveAnimIdx < 0 && len(ctx.Anims) > 0 {
@@ -138,7 +187,76 @@ func (v *ViewerTool) Update(ctx *engine.Context, dt float32) {
 		v.pickObject(ctx)
 	}
 
+	ctx.HideMeshes = v.BonesOnly
 	v.updateSkinning(ctx, dt)
+}
+
+func (v *ViewerTool) setShadingMode(ctx *engine.Context, idx int) {
+	v.ShadingIdx = idx % 3
+	if v.ShadingIdx < 0 {
+		v.ShadingIdx += 3
+	}
+	switch v.ShadingIdx {
+	case 0:
+		ctx.RenderMode = engine.RenderModeDefault
+		v.showBanner("Shading: Studio shaded")
+	case 1:
+		ctx.RenderMode = engine.RenderModeWireframe
+		v.showBanner("Shading: Wireframe")
+	case 2:
+		ctx.RenderMode = engine.RenderModeXRay
+		v.showBanner("Shading: X-Ray")
+	}
+}
+
+func (v *ViewerTool) setBonesOnly(ctx *engine.Context, enabled bool) {
+	v.BonesOnly = enabled
+	if enabled {
+		v.ShowBones = true
+		if len(ctx.Rigs) == 0 {
+			v.showBanner("Bones only: ON (no rigs in scene)")
+		} else {
+			v.showBanner("Bones only: ON")
+		}
+	} else {
+		v.showBanner("Bones only: OFF")
+	}
+	ctx.HideMeshes = v.BonesOnly
+}
+
+func dirFromAngles(azDeg, elDeg float32) rl.Vector3 {
+	az := float64(azDeg) * math.Pi / 180.0
+	el := float64(elDeg) * math.Pi / 180.0
+	ce := math.Cos(el)
+	return rl.Vector3Normalize(rl.Vector3{
+		X: float32(ce * math.Sin(az)),
+		Y: float32(math.Sin(el)),
+		Z: float32(ce * math.Cos(az)),
+	})
+}
+
+func anglesFromDir(d rl.Vector3) (azDeg, elDeg float32) {
+	n := rl.Vector3Normalize(d)
+	el := math.Asin(math.Max(-1, math.Min(1, float64(n.Y))))
+	az := math.Atan2(float64(n.X), float64(n.Z))
+	return float32(az * 180.0 / math.Pi), float32(el * 180.0 / math.Pi)
+}
+
+func (v *ViewerTool) syncAnglesFromLighting(l render.WorldLighting) {
+	v.KeyAzimuth, v.KeyElevation = anglesFromDir(l.KeyDir)
+	v.FillAzimuth, v.FillElev = anglesFromDir(l.FillDir)
+}
+
+func (v *ViewerTool) applyLightingPreset(ctx *engine.Context, name string) {
+	ctx.Lighting = render.PresetLighting(name)
+	v.LightPreset = name
+	v.syncAnglesFromLighting(ctx.Lighting)
+	v.showBanner("Lighting: " + name)
+}
+
+func (v *ViewerTool) syncLightingDirs(ctx *engine.Context) {
+	ctx.Lighting.KeyDir = dirFromAngles(v.KeyAzimuth, v.KeyElevation)
+	ctx.Lighting.FillDir = dirFromAngles(v.FillAzimuth, v.FillElev)
 }
 
 func (v *ViewerTool) cycleAnim(ctx *engine.Context, dir int) {
@@ -240,8 +358,20 @@ func (v *ViewerTool) reloadScript(ctx *engine.Context, applyCamera, clearOnError
 		return
 	}
 
+	// Refresh macaron.json so material/texture changes saved from macaron-uv show up live.
+	if ctx.Project != nil {
+		if fresh, lerr := project.Load(ctx.Project.Root); lerr == nil {
+			ctx.Project.Manifest = fresh.Manifest
+			ctx.Project.MeshPath = fresh.MeshPath
+		}
+		if mst, merr := os.Stat(filepath.Join(ctx.Project.Root, "macaron.json")); merr == nil {
+			v.ManifestStat = fileStat{mod: mst.ModTime(), size: mst.Size()}
+		}
+	}
+
 	start := time.Now()
 	var res *lang.SceneResult
+	var embeddedTextures map[int]io.GLBTexture
 	var elapsed float64
 	if strings.HasSuffix(strings.ToLower(v.ScriptPath), ".glb") {
 		gs, gerr := io.ImportGLBScene(v.ScriptPath)
@@ -251,6 +381,7 @@ func (v *ViewerTool) reloadScript(ctx *engine.Context, applyCamera, clearOnError
 			ctx.SetStatus("GLB load error")
 			return
 		}
+		embeddedTextures = gs.Textures
 		res = &lang.SceneResult{
 			SceneName: filepath.Base(v.ScriptPath),
 			Objects:   gs.Objects,
@@ -258,7 +389,8 @@ func (v *ViewerTool) reloadScript(ctx *engine.Context, applyCamera, clearOnError
 			Anims:     gs.Anims,
 		}
 	} else {
-		res, err = lang.CompileWithDir(string(src), filepath.Dir(v.ScriptPath))
+		res, err = lang.CompileFile(v.ScriptPath)
+		_ = src
 		elapsed = float64(time.Since(start).Microseconds()) / 1000.0
 		if err != nil {
 			v.CompileError = err.Error()
@@ -272,23 +404,64 @@ func (v *ViewerTool) reloadScript(ctx *engine.Context, applyCamera, clearOnError
 		}
 	}
 
+	// Release previously uploaded embedded GLB textures.
+	for _, t := range v.EmbeddedTex {
+		if t.ID != 0 {
+			rl.UnloadTexture(t)
+		}
+	}
+	v.EmbeddedTex = nil
+
 	v.CompileError = ""
 	v.CompileCount++
 	v.LastBuildMs = elapsed
 	v.SceneName = res.SceneName
+	v.Dependencies = res.Dependencies
+	v.DepStats = make(map[string]fileStat, len(res.Dependencies))
+	for _, dep := range res.Dependencies {
+		if dst, derr := os.Stat(dep); derr == nil {
+			v.DepStats[dep] = fileStat{mod: dst.ModTime(), size: dst.Size()}
+		}
+	}
 
 	prevSelName := ""
 	if active := ctx.ActiveObject(); active != nil {
 		prevSelName = active.Name
 	}
 
-	// Textures need a live raylib context, so they are resolved here after
-	// compilation rather than inside the headless evaluator.
-	if ctx.Textures != nil {
-		root := ""
-		if ctx.Project != nil {
-			root = ctx.Project.Root
+	// Resolve embedded GLB textures (when viewing a .glb directly).
+	for i := range res.Objects {
+		o := &res.Objects[i]
+		if emb, ok := embeddedTextures[o.ID]; ok && len(emb.Data) > 0 {
+			ext := ".png"
+			if strings.Contains(strings.ToLower(emb.Mime), "jpeg") || strings.Contains(strings.ToLower(emb.Mime), "jpg") {
+				ext = ".jpg"
+			}
+			img := rl.LoadImageFromMemory(ext, emb.Data, int32(len(emb.Data)))
+			if img.Data != nil {
+				tex := rl.LoadTextureFromImage(img)
+				rl.UnloadImage(img)
+				if tex.ID != 0 {
+					if tex.Width <= 128 && tex.Height <= 128 {
+						rl.SetTextureFilter(tex, rl.FilterPoint)
+					} else {
+						rl.GenTextureMipmaps(&tex)
+						rl.SetTextureFilter(tex, rl.FilterTrilinear)
+					}
+					o.Material.Texture = tex
+					o.Material.HasTexture = true
+					v.EmbeddedTex = append(v.EmbeddedTex, tex)
+				}
+			}
 		}
+	}
+
+	// Resolve textures declared inside the .mac script.
+	root := ""
+	if ctx.Project != nil {
+		root = ctx.Project.Root
+	}
+	if ctx.Textures != nil {
 		for i := range res.Objects {
 			o := &res.Objects[i]
 			if o.Material.TexturePath == "" {
@@ -305,6 +478,25 @@ func (v *ViewerTool) reloadScript(ctx *engine.Context, applyCamera, clearOnError
 	ctx.Rigs = res.Rigs
 	ctx.Anims = res.Anims
 	ctx.NextID = len(res.Objects)
+
+	// Apply material/texture assignments saved in macaron.json (e.g. from macaron-uv).
+	ctx.ApplyProjectMaterials()
+
+	// Watch every resolved texture file on disk for live repaints.
+	v.TexStats = make(map[string]fileStat)
+	for i := range ctx.Objects {
+		tp := ctx.Objects[i].Material.TexturePath
+		if tp == "" {
+			continue
+		}
+		full := tp
+		if !filepath.IsAbs(full) && root != "" {
+			full = filepath.Join(root, tp)
+		}
+		if tst, terr := os.Stat(full); terr == nil {
+			v.TexStats[full] = fileStat{mod: tst.ModTime(), size: tst.Size()}
+		}
+	}
 
 	// Keep animation playback state coherent across hot reloads.
 	if len(res.Anims) == 0 {
@@ -414,13 +606,15 @@ func (v *ViewerTool) focusCamera(ctx *engine.Context) {
 }
 
 func (v *ViewerTool) toggleZenMode() {
-	if v.ShowOutliner || v.ShowInspector || v.ShowCodeRef {
+	if v.ShowOutliner || v.ShowInspector || v.ShowCodeRef || v.ShowLighting {
 		v.SavedOutliner = v.ShowOutliner
 		v.SavedInsp = v.ShowInspector
 		v.SavedCodeRef = v.ShowCodeRef
+		v.SavedLighting = v.ShowLighting
 		v.ShowOutliner = false
 		v.ShowInspector = false
 		v.ShowCodeRef = false
+		v.ShowLighting = false
 		v.ZenSaved = true
 		return
 	}
@@ -428,6 +622,7 @@ func (v *ViewerTool) toggleZenMode() {
 		v.ShowOutliner = v.SavedOutliner
 		v.ShowInspector = v.SavedInsp
 		v.ShowCodeRef = v.SavedCodeRef
+		v.ShowLighting = v.SavedLighting
 		return
 	}
 	v.ShowOutliner = true

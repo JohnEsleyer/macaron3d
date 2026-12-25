@@ -10,6 +10,7 @@ import (
 	"macaron/pkg/io"
 	"macaron/pkg/mesh"
 	"macaron/pkg/project"
+	"macaron/pkg/render"
 	"macaron/pkg/undo"
 
 	rl "github.com/gen2brain/raylib-go/raylib"
@@ -67,6 +68,10 @@ type Context struct {
 
 	ShowAxisUnits  bool
 	AllowFaceHover bool
+	HideMeshes     bool
+
+	// Configurable 3D viewport world lighting.
+	Lighting render.WorldLighting
 
 	// Optional scene-defined viewport background (0..1 RGBA).
 	HasBackground   bool
@@ -332,12 +337,16 @@ func (c *Context) ApplyProjectMaterials() {
 		if !ok {
 			continue
 		}
-		o.Material.Color = entry.Color
+		if entry.Color[0] > 0 || entry.Color[1] > 0 || entry.Color[2] > 0 || entry.Color[3] > 0 {
+			o.Material.Color = entry.Color
+		} else if entry.Texture != "" {
+			o.Material.Color = [4]float32{1, 1, 1, 1}
+		}
 		if entry.Opacity > 0 {
 			o.Material.Opacity = entry.Opacity
 		}
 		o.Material.DoubleSided = entry.DoubleSided
-		if entry.Texture != "" {
+		if entry.Texture != "" && c.Textures != nil {
 			if tex, ok := c.Textures.Get(c.Project.Root, entry.Texture); ok {
 				o.Material.Texture = tex
 				o.Material.HasTexture = true

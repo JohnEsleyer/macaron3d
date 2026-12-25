@@ -295,11 +295,18 @@ func quatToEulerXYZDeg(x, y, z, w float32) rl.Vector3 {
 
 const compUByte = 5121
 
-// GLBScene holds meshes, skeletons, and animation clips loaded from a .glb file.
+// GLBTexture holds raw encoded image bytes (PNG/JPEG) extracted from a GLB binary chunk.
+type GLBTexture struct {
+	Data []byte
+	Mime string
+}
+
+// GLBScene holds meshes, skeletons, animation clips, and embedded base-color textures loaded from a .glb file.
 type GLBScene struct {
-	Objects []mesh.Object
-	Rigs    []mesh.Skeleton
-	Anims   []mesh.AnimationClip
+	Objects  []mesh.Object
+	Rigs     []mesh.Skeleton
+	Anims    []mesh.AnimationClip
+	Textures map[int]GLBTexture // keyed by Object.ID
 }
 
 func ImportGLBScene(path string) (*GLBScene, error) {
@@ -484,7 +491,31 @@ func ImportGLBScene(path string) (*GLBScene, error) {
 		evalNodeWorld(i)
 	}
 
-	out := &GLBScene{}
+	out := &GLBScene{Textures: make(map[int]GLBTexture)}
+	readBaseColorTex := func(ti *gltfTexInfo) (GLBTexture, bool) {
+		if ti == nil || ti.Index < 0 || ti.Index >= len(doc.Textures) {
+			return GLBTexture{}, false
+		}
+		srcIdx := doc.Textures[ti.Index].Source
+		if srcIdx < 0 || srcIdx >= len(doc.Images) {
+			return GLBTexture{}, false
+		}
+		img := doc.Images[srcIdx]
+		if img.BufferView < 0 || img.BufferView >= len(doc.BufferViews) {
+			return GLBTexture{}, false
+		}
+		bv := doc.BufferViews[img.BufferView]
+		if bv.ByteOffset < 0 || bv.ByteLength <= 0 || bv.ByteOffset+bv.ByteLength > len(binChunk) {
+			return GLBTexture{}, false
+		}
+		cp := make([]byte, bv.ByteLength)
+		copy(cp, binChunk[bv.ByteOffset:bv.ByteOffset+bv.ByteLength])
+		mime := img.MimeType
+		if mime == "" {
+			mime = "image/png"
+		}
+		return GLBTexture{Data: cp, Mime: mime}, true
+	}
 
 	skinToRigName := make(map[int]string)
 	nodeToRigBone := make(map[int]struct{ rigIdx, boneIdx int })
@@ -654,15 +685,21 @@ func ImportGLBScene(path string) (*GLBScene, error) {
 			}
 
 			mat := mesh.Material{Color: [4]float32{0.85, 0.85, 0.88, 1}, Roughness: 0.5, Opacity: 1}
+			var embTex GLBTexture
+			hasEmbTex := false
 			if prim.Material != nil && *prim.Material >= 0 && *prim.Material < len(doc.Materials) {
 				gmMat := doc.Materials[*prim.Material]
 				mat.Color = gmMat.PBRMetallicRoughness.BaseColorFactor
+				if mat.Color[0] == 0 && mat.Color[1] == 0 && mat.Color[2] == 0 && mat.Color[3] == 0 {
+					mat.Color = [4]float32{1, 1, 1, 1}
+				}
 				mat.Roughness = gmMat.PBRMetallicRoughness.RoughnessFactor
 				mat.Metallic = gmMat.PBRMetallicRoughness.MetallicFactor
 				mat.DoubleSided = gmMat.DoubleSided
 				if mat.Color[3] > 0 {
 					mat.Opacity = mat.Color[3]
 				}
+				embTex, hasEmbTex = readBaseColorTex(gmMat.PBRMetallicRoughness.BaseColorTexture)
 			}
 
 			rigName := ""
@@ -688,6 +725,9 @@ func ImportGLBScene(path string) (*GLBScene, error) {
 			nextID++
 			if pi == 0 {
 				nodeToObjID[ni] = id
+			}
+			if hasEmbTex {
+				out.Textures[id] = embTex
 			}
 			out.Objects = append(out.Objects, mesh.Object{
 				ID:         id,

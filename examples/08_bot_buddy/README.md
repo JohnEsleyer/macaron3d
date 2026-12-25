@@ -1,8 +1,28 @@
 # Bot Buddy — procedural walk, run, and jump
 
 A single stylized green robot in canonical **T-pose**, **Y-up**, facing **+Z**,
-with a full `BotRig` skeleton and four procedural animation clips authored
-directly in `scene.mac`. No Mixamo or external animation files are required.
+with a full `BotRig` skeleton and four procedural animation clips. No Mixamo or
+external animation files are required.
+
+The character is also the multi-file composition showcase:
+
+| File | Role |
+|------|------|
+| `materials.mac` | Shared PBR material palette imported by the parts module |
+| `parts/bot_parts.mac` | Reusable `Torso`, `Head`, `Arm`, `Leg`, `Beacon`, and higher-order `Bot` components |
+| `scene.mac` | `BotRig` skeleton, composed `Buddy` object, slot replacement, and animation clips |
+
+`scene.mac` imports the parts module with `import "parts/bot_parts.mac" as bot`,
+assembles the character with `obj "Buddy" = bot.Bot(rig_name: "BotRig")`, and
+customizes the head antenna through a slot replacement:
+
+```mac
+replace "Head.antenna" = bot.Beacon(rig_name: "BotRig", glow: beacon_glow)
+```
+
+Component parts are authored around their own `(0, 0, 0)` origin and attach to
+the scene's shared rig, so the composed character keeps the same canonical
+skeleton and animation clips.
 
 ## Clips
 

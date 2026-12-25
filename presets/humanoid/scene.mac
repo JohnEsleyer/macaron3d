@@ -1,0 +1,27 @@
+// Default humanoid preset: Bot Buddy (no antenna) with all 5 animations.
+// Swap any body part slot using parts from head/, torso/, arm/, or leg/:
+//   import "head/visor.mac" as custom_head
+//   replace "head" = custom_head.Head(rig_name: "BotRig")
+scene "Humanoid Preset (Bot Buddy)" {
+    grid: true
+    bg: #1c1d20
+}
+
+camera {
+    pos: [2.4, 1.6, 3.4]
+    target: [0.0, 1.05, 0.0]
+    fov: 42
+}
+
+import "materials.mac"
+import "rig.mac"
+import "character.mac" as bot
+import "animations/idle.mac"
+import "animations/walk.mac"
+import "animations/run.mac"
+import "animations/jump.mac"
+import "animations/wave.mac"
+
+obj "Buddy" = bot.Bot(rig_name: "BotRig") {
+    at: [0, 0, 0]
+}

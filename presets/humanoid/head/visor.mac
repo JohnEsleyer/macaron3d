@@ -1,0 +1,41 @@
+// Alternate humanoid head: armored helmet with glowing visor.
+import "../materials.mac"
+
+component Head(
+    rig_name = "BotRig",
+    body = body_mat,
+    trim = trim_mat,
+    joint = joint_mat,
+    glow = visor_glow
+) {
+    child "HelmetBase" = box(0.42, 0.42, 0.38) {
+        at: [0, 1.93, 0]
+        material: trim
+        inset(face: 4, factor: 0.16)
+        extrude(face: 4, dist: 0.04)
+        rig: rig_name
+        attach(bone: "Head")
+    }
+    child "VisorBand" = box(0.36, 0.12, 0.08) {
+        at: [0, 1.95, 0.17]
+        material: glow
+        rig: rig_name
+        attach(bone: "Head")
+    }
+    child "JawGuard" = box(0.34, 0.12, 0.12) {
+        at: [0, 1.79, 0.15]
+        material: joint
+        rig: rig_name
+        attach(bone: "Head")
+    }
+    for sx in [-0.22, 0.22] {
+        child "EarCap_" + sx = cylinder(0.07, 0.05, segments: 12) {
+            at: [sx, 1.94, 0]
+            rot: [0, 0, 90]
+            material: body
+            smooth(angle: 60)
+            rig: rig_name
+            attach(bone: "Head")
+        }
+    }
+}

@@ -9,41 +9,171 @@ import (
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
 
-// StudioLighting calculates high-visibility studio lighting.
+// WorldLighting controls the ambient, key, fill, and rim lighting of the 3D viewport.
+type WorldLighting struct {
+	Enabled       bool       // false renders flat / unlit base colors
+	Ambient       float32    // ambient strength (0..1.5)
+	AmbientColor  [3]float32 // ambient tint (RGB 0..1)
+	KeyDir        rl.Vector3 // world-space direction toward key light
+	KeyIntensity  float32    // key light strength (0..2.0)
+	KeyColor      [3]float32 // key light color (RGB 0..1)
+	FillDir       rl.Vector3 // world-space direction toward fill/bounce light
+	FillIntensity float32    // fill light strength (0..1.5)
+	FillColor     [3]float32 // fill light color (RGB 0..1)
+	Fresnel       float32    // rim/fresnel highlight intensity (0..1.0)
+	Exposure      float32    // final light ceiling / multiplier (default 1.25)
+}
+
+// DefaultWorldLighting returns the standard neutral studio lighting rig.
+func DefaultWorldLighting() WorldLighting {
+	return WorldLighting{
+		Enabled:       true,
+		Ambient:       0.38,
+		AmbientColor:  [3]float32{1, 1, 1},
+		KeyDir:        rl.Vector3Normalize(rl.Vector3{X: 0.45, Y: 0.85, Z: 0.55}),
+		KeyIntensity:  0.55,
+		KeyColor:      [3]float32{1, 1, 1},
+		FillDir:       rl.Vector3Normalize(rl.Vector3{X: -0.5, Y: -0.3, Z: -0.6}),
+		FillIntensity: 0.20,
+		FillColor:     [3]float32{1, 1, 1},
+		Fresnel:       0.22,
+		Exposure:      1.25,
+	}
+}
+
+// PresetLighting returns a named world lighting preset.
+func PresetLighting(name string) WorldLighting {
+	switch name {
+	case "Daylight":
+		return WorldLighting{
+			Enabled:       true,
+			Ambient:       0.46,
+			AmbientColor:  [3]float32{0.82, 0.91, 1.0},
+			KeyDir:        rl.Vector3Normalize(rl.Vector3{X: 0.55, Y: 0.90, Z: 0.35}),
+			KeyIntensity:  0.78,
+			KeyColor:      [3]float32{1.0, 0.96, 0.88},
+			FillDir:       rl.Vector3Normalize(rl.Vector3{X: -0.5, Y: 0.25, Z: -0.6}),
+			FillIntensity: 0.26,
+			FillColor:     [3]float32{0.68, 0.84, 1.0},
+			Fresnel:       0.14,
+			Exposure:      1.35,
+		}
+	case "Warm":
+		return WorldLighting{
+			Enabled:       true,
+			Ambient:       0.34,
+			AmbientColor:  [3]float32{1.0, 0.86, 0.72},
+			KeyDir:        rl.Vector3Normalize(rl.Vector3{X: 0.75, Y: 0.50, Z: 0.45}),
+			KeyIntensity:  0.72,
+			KeyColor:      [3]float32{1.0, 0.80, 0.58},
+			FillDir:       rl.Vector3Normalize(rl.Vector3{X: -0.6, Y: -0.1, Z: -0.5}),
+			FillIntensity: 0.24,
+			FillColor:     [3]float32{0.72, 0.78, 1.0},
+			Fresnel:       0.26,
+			Exposure:      1.30,
+		}
+	case "Cool":
+		return WorldLighting{
+			Enabled:       true,
+			Ambient:       0.34,
+			AmbientColor:  [3]float32{0.70, 0.82, 1.0},
+			KeyDir:        rl.Vector3Normalize(rl.Vector3{X: -0.4, Y: 0.82, Z: 0.6}),
+			KeyIntensity:  0.68,
+			KeyColor:      [3]float32{0.80, 0.93, 1.0},
+			FillDir:       rl.Vector3Normalize(rl.Vector3{X: 0.6, Y: -0.2, Z: -0.6}),
+			FillIntensity: 0.28,
+			FillColor:     [3]float32{0.58, 0.66, 0.98},
+			Fresnel:       0.32,
+			Exposure:      1.30,
+		}
+	case "Dramatic":
+		return WorldLighting{
+			Enabled:       true,
+			Ambient:       0.14,
+			AmbientColor:  [3]float32{0.62, 0.68, 0.85},
+			KeyDir:        rl.Vector3Normalize(rl.Vector3{X: 0.80, Y: 0.55, Z: 0.35}),
+			KeyIntensity:  1.05,
+			KeyColor:      [3]float32{1.0, 0.94, 0.84},
+			FillDir:       rl.Vector3Normalize(rl.Vector3{X: -0.7, Y: 0.1, Z: -0.7}),
+			FillIntensity: 0.16,
+			FillColor:     [3]float32{0.40, 0.62, 1.0},
+			Fresnel:       0.42,
+			Exposure:      1.35,
+		}
+	case "Flat":
+		l := DefaultWorldLighting()
+		l.Enabled = false
+		return l
+	default:
+		return DefaultWorldLighting()
+	}
+}
+
+// StudioLighting calculates high-visibility studio lighting using default settings.
 func StudioLighting(baseColor [4]float32, normal rl.Vector3, viewDir rl.Vector3, isHovered, isSelected bool) rl.Color {
-	nLen := rl.Vector3Length(normal)
-	if nLen > 0.0001 {
-		normal = rl.Vector3Scale(normal, 1.0/nLen)
+	return StudioLightingWithSettings(baseColor, normal, viewDir, isHovered, isSelected, DefaultWorldLighting())
+}
+
+// StudioLightingWithSettings computes lit surface color using configurable world lighting.
+func StudioLightingWithSettings(baseColor [4]float32, normal rl.Vector3, viewDir rl.Vector3, isHovered, isSelected bool, lighting WorldLighting) rl.Color {
+	var r, g, b float32
+	if !lighting.Enabled {
+		r, g, b = baseColor[0], baseColor[1], baseColor[2]
 	} else {
-		normal = rl.Vector3{Y: 1}
+		nLen := rl.Vector3Length(normal)
+		if nLen > 0.0001 {
+			normal = rl.Vector3Scale(normal, 1.0/nLen)
+		} else {
+			normal = rl.Vector3{Y: 1}
+		}
+
+		vLen := rl.Vector3Length(viewDir)
+		if vLen > 0.0001 {
+			viewDir = rl.Vector3Scale(viewDir, 1.0/vLen)
+		} else {
+			viewDir = rl.Vector3{Z: 1}
+		}
+
+		keyDir := lighting.KeyDir
+		if rl.Vector3Length(keyDir) < 0.0001 {
+			keyDir = rl.Vector3{X: 0.45, Y: 0.85, Z: 0.55}
+		}
+		keyDir = rl.Vector3Normalize(keyDir)
+		keyDot := float32(math.Max(0.0, float64(rl.Vector3DotProduct(normal, keyDir))))
+		keyAmt := keyDot * lighting.KeyIntensity
+
+		fillDir := lighting.FillDir
+		if rl.Vector3Length(fillDir) < 0.0001 {
+			fillDir = rl.Vector3{X: -0.5, Y: -0.3, Z: -0.6}
+		}
+		fillDir = rl.Vector3Normalize(fillDir)
+		fillDot := float32(math.Max(0.0, float64(rl.Vector3DotProduct(normal, fillDir))))
+		fillAmt := fillDot * lighting.FillIntensity
+
+		fresnel := float32(math.Pow(math.Max(0.0, float64(1.0-rl.Vector3DotProduct(normal, viewDir))), 2.5)) * lighting.Fresnel
+
+		lr := lighting.Ambient*lighting.AmbientColor[0] + keyAmt*lighting.KeyColor[0] + fillAmt*lighting.FillColor[0] + fresnel
+		lg := lighting.Ambient*lighting.AmbientColor[1] + keyAmt*lighting.KeyColor[1] + fillAmt*lighting.FillColor[1] + fresnel
+		lb := lighting.Ambient*lighting.AmbientColor[2] + keyAmt*lighting.KeyColor[2] + fillAmt*lighting.FillColor[2] + fresnel
+
+		maxLight := lighting.Exposure
+		if maxLight <= 0 {
+			maxLight = 1.25
+		}
+		if lr > maxLight {
+			lr = maxLight
+		}
+		if lg > maxLight {
+			lg = maxLight
+		}
+		if lb > maxLight {
+			lb = maxLight
+		}
+
+		r = baseColor[0] * lr
+		g = baseColor[1] * lg
+		b = baseColor[2] * lb
 	}
-
-	vLen := rl.Vector3Length(viewDir)
-	if vLen > 0.0001 {
-		viewDir = rl.Vector3Scale(viewDir, 1.0/vLen)
-	} else {
-		viewDir = rl.Vector3{Z: 1}
-	}
-
-	keyDir := rl.Vector3Normalize(rl.Vector3{X: 0.45, Y: 0.85, Z: 0.55})
-	keyDot := float32(math.Max(0.0, float64(rl.Vector3DotProduct(normal, keyDir))))
-	keyIntensity := keyDot * 0.55
-
-	fillDir := rl.Vector3Normalize(rl.Vector3{X: -0.5, Y: -0.3, Z: -0.6})
-	fillDot := float32(math.Max(0.0, float64(rl.Vector3DotProduct(normal, fillDir))))
-	fillIntensity := fillDot * 0.20
-
-	ambient := float32(0.38)
-	fresnel := float32(math.Pow(math.Max(0.0, float64(1.0-rl.Vector3DotProduct(normal, viewDir))), 2.5)) * 0.22
-
-	totalLight := ambient + keyIntensity + fillIntensity + fresnel
-	if totalLight > 1.25 {
-		totalLight = 1.25
-	}
-
-	r := baseColor[0] * totalLight
-	g := baseColor[1] * totalLight
-	b := baseColor[2] * totalLight
 
 	if isHovered {
 		r = r*0.4 + 1.0*0.6
@@ -75,6 +205,8 @@ type MeshDrawOptions struct {
 	Selected    bool // object-level selection tint (object mode)
 	// AlphaOverride replaces the computed alpha when > 0 (e.g. X-Ray).
 	AlphaOverride uint8
+	// Lighting overrides the default studio lighting when non-nil.
+	Lighting *WorldLighting
 }
 
 // DrawObjectMesh renders any mesh — solid, vertex-colored, textured, or
@@ -95,13 +227,18 @@ func DrawObjectMesh(o *mesh.Object, m *mesh.Data, viewDir rl.Vector3, objects []
 		opacity = 1
 	}
 
+	lighting := DefaultWorldLighting()
+	if opts.Lighting != nil {
+		lighting = *opts.Lighting
+	}
+
 	rl.Begin(rl.Triangles)
 	for fi, f := range m.Faces {
 		if len(f.Indices) < 3 {
 			continue
 		}
 		isHov := opts.AllowHover && fi == opts.HoveredFace
-		col := StudioLighting(mat.Color, f.Normal, viewDir, isHov, opts.Selected)
+		col := StudioLightingWithSettings(mat.Color, f.Normal, viewDir, isHov, opts.Selected, lighting)
 		col.A = uint8(float32(col.A) * opacity)
 		if opts.AlphaOverride > 0 {
 			col.A = opts.AlphaOverride
@@ -192,7 +329,7 @@ func DrawStudioGrid(slices int, spacing float32, showUnits bool) {
 	}
 
 	// Colored Main Axes
-	rl.DrawLine3D(rl.Vector3{X: -totalSize, Y: 0, Z: 0}, rl.Vector3{X: totalSize, Y: 0, Z: 0}, rl.NewColor(220, 60, 60, 220)) // X Axis
+	rl.DrawLine3D(rl.Vector3{X: -totalSize, Y: 0, Z: 0}, rl.Vector3{X: totalSize, Y: 0, Z: 0}, rl.NewColor(220, 60, 60, 220))  // X Axis
 	rl.DrawLine3D(rl.Vector3{X: 0, Y: 0, Z: -totalSize}, rl.Vector3{X: 0, Y: 0, Z: totalSize}, rl.NewColor(60, 120, 240, 220)) // Z Axis
 
 	if showUnits {

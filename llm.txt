@@ -1,0 +1,441 @@
+# Macaron 3D — LLM Reference (llm.txt)
+
+> Programmatic 3D creation engine. One or more `.mac` text files define the entire scene, rigs, materials, and animations.
+> `macaron-view` renders live previews with hot reload; `macaron build` compiles headlessly to `.obj`, `.glb`, or `.gltf`.
+
+---
+
+## 1. Coordinate System & Conventions
+
+- **Right-handed, Y-up**, **+Z forward** (character faces +Z).
+- **Units**: meters (1.0 = 1m).
+- **Angles**: degrees everywhere (`rot: [rx, ry, rz]`, `camera.fov`, `smooth(angle: 45)`). Use `rad()` / `deg()` for math functions (`sin`, `cos`, `tan` take radians).
+- **Rotation order**: XYZ Euler (`X -> Y -> Z`).
+- **Colors**: `#RGB`, `#RRGGBB`, `#RRGGBBAA`, or `[r, g, b]` / `[r, g, b, a]` in `0..1`.
+- **Relative Coordinate System**:
+  - Every `obj`, `group`, `component`, and `slot` has its own local origin at `(0, 0, 0)`.
+  - Children (`child` / nested `obj` / `group` / `slot`) inherit their parent's `at`, `rot`, and `scale` transform.
+  - All primitives are generated centered at `(0, 0, 0)` in local space (e.g., `box(1, 2, 1)` sits from `y = -1` to `y = +1`; place it on the floor with `at: [0, 1, 0]`).
+  - `group` is a transform-only container node with no mesh.
+  - `slot` is a named transform-only anchor point inside an object/component that can hold default children and be replaced by callers.
+
+---
+
+## 2. File Structure & Comments
+
+- Whitespace is insignificant; newlines and `;` separate statements. `,` is also allowed between block items.
+- Line comments: `// ...`
+- Block comments: `/* ... */`
+- Project layout:
+  ```
+  project/
+  ├── macaron.json     # manifest: name, script (scene.mac), mesh (out.glb/obj)
+  ├── scene.mac        # entry scene script
+  ├── parts/*.mac      # reusable components and props (imported)
+  ├── mats/*.mac       # shared material palettes (imported)
+  ├── textures/        # PNG/JPEG textures referenced relative to project root
+  └── references/      # optional reference images
+  ```
+
+---
+
+## 3. Scene, Camera & Materials
+
+```mac
+scene "MyScene" {
+    grid: true          // bool
+    bg: #12151c         // or background: color
+}
+
+camera {
+    pos: [6, 4, 8]      // alias: at
+    target: [0, 1, 0]   // alias: look_at
+    fov: 45             // degrees
+}
+
+mat steel {
+    color: #cfd8e3
+    roughness: 0.25
+    metallic: 0.9
+    opacity: 1.0
+    double_sided: false
+    texture: "textures/steel.png"
+}
+```
+
+---
+
+## 4. Objects, Hierarchy & Relative Coordinates
+
+```mac
+obj "Floor" = plane(10) {
+    color: #2b303a
+    roughness: 0.85
+}
+
+group "Table" {
+    at: [2, 0, 0]       // Table's local (0,0,0) in world space
+    rot: [0, 30, 0]
+
+    // Everything inside Table is positioned relative to Table's (0,0,0):
+    child "Top" = box(2.0, 0.12, 1.2) {
+        at: [0, 0.8, 0]
+        color: #7c4a26
+    }
+    for ix in [-0.85, 0.85] {
+        for iz in [-0.45, 0.45] {
+            child "Leg_" + ix + "_" + iz = box(0.1, 0.74, 0.1) {
+                at: [ix, 0.37, iz]
+                color: #52301a
+            }
+        }
+    }
+}
+```
+
+Object properties (usable in `obj`, `child`, `group`, `slot`):
+- `at` / `pos` / `position`: `[x, y, z]`
+- `rot` / `rotation`: `[rx, ry, rz]` (degrees)
+- `scale`: number or `[sx, sy, sz]`
+- `material` / `mat`: material reference (`steel`) or name string (`"steel"`)
+- `color`: color override
+- `roughness`, `metallic`, `opacity`: number overrides
+- `texture`: path string override
+- `double_sided`, `visible`, `wireframe`: bool
+- `rig`: rig reference or name string
+
+---
+
+## 5. Multi-File Support & Import System
+
+Paths resolve relative to the **importing file's directory**. `.mac` extension is optional if omitted. Circular imports are detected and reported with file paths. Imported dependencies are automatically tracked for hot reload in `macaron-view` and `macaron watch`.
+
+### Unaliased import (include-once)
+Evaluates the file once (cached per absolute path), exports its `let`, `fn`, `mat`, `component`, and `rig` bindings into the current scope, and merges any top-level objects/rigs/anims into the scene.
+```mac
+import "mats/palette.mac"
+import "parts/furniture.mac"
+```
+
+### Aliased import (isolated module & composable prefab)
+Evaluates the file into an isolated namespace **without** polluting the caller's scope or scene. Access exports via `alias.symbol`, or place the **entire file** as a composable prefab in the parent's coordinate system.
+```mac
+import "parts/wheel.mac" as wheel
+import "props/sword.mac" as sword
+
+// Use exported component or material:
+obj "FL" = wheel.Wheel(radius: 0.45) {
+    at: [-0.9, 0.45, 1.2]
+}
+
+// Compose an entire .mac file as a single object at local (0,0,0):
+obj "Weapon" = sword {
+    at: [0.5, 1.1, 0.2]
+    rot: [0, 0, -30]
+}
+```
+
+---
+
+## 6. Composable Objects: `component`, `slot`, `replace`
+
+A `component` defines a **pure, reusable, parameterized object hierarchy** centered at `(0, 0, 0)` in its own local coordinate system. Calling a component returns a prefab value (it does **not** emit objects until placed with `obj`/`child` or `replace`).
+
+### Defining a component with default parameters
+```mac
+component Wheel(radius = 0.4, width = 0.2, rim_color = #cfd8e3, tire_color = #22262e) {
+    child "Tire" = cylinder(radius, width, segments: 20) {
+        rot: [0, 0, 90]
+        color: tire_color
+        smooth(angle: 45)
+    }
+    child "Rim" = cylinder(radius * 0.55, width + 0.02, segments: 12) {
+        rot: [0, 0, 90]
+        color: rim_color
+    }
+    // Named attachment point with optional default geometry:
+    slot "hubcap" {
+        at: [width * 0.5 + 0.01, 0, 0]
+        child "DefaultCap" = sphere(radius * 0.2, rings: 6, segments: 10) {
+            scale: [0.4, 1, 1]
+            color: #ffaa22
+        }
+    }
+}
+```
+
+### Storing & reusing configured prefabs
+```mac
+let front_wheel = Wheel(radius: 0.42, rim_color: #3be8ff)
+
+obj "Wheel_FL" = front_wheel { at: [-0.95, 0.42, 1.2] }
+obj "Wheel_FR" = front_wheel { at: [ 0.95, 0.42, 1.2] }
+```
+
+### Replacing slots or named child objects (`replace`)
+`replace` swaps a declared `slot` (or any named child object inside the instantiated hierarchy) while **preserving its local coordinate system** (`at`, `rot`, `scale`). Transforms inside the `replace` block are **relative to the slot's origin**.
+
+```mac
+component StarCap(color = #ffd84d) {
+    child "Star" = cone(0.08, 0.06, segments: 5) {
+        rot: [0, 0, -90]
+        color: color
+    }
+}
+
+component Car(wheel_type = Wheel, wheel_r = 0.4, length = 3.2) {
+    child "Chassis" = box(1.7, 0.45, length) {
+        at: [0, wheel_r + 0.15, 0]
+        color: #e04f3b
+    }
+    // Higher-order composition: wheel_type can be passed in by parent!
+    obj "FL" = wheel_type(radius: wheel_r) { at: [-0.92, wheel_r,  length * 0.35] }
+    obj "FR" = wheel_type(radius: wheel_r) { at: [ 0.92, wheel_r,  length * 0.35] }
+    obj "RL" = wheel_type(radius: wheel_r) { at: [-0.92, wheel_r, -length * 0.35] }
+    obj "RR" = wheel_type(radius: wheel_r) { at: [ 0.92, wheel_r, -length * 0.35] }
+
+    slot "roof" {
+        at: [0, wheel_r + 0.38, -0.2]
+        child "Cabin" = box(1.4, 0.55, 1.5) {
+            at: [0, 0.275, 0]
+            color: #dde4ee
+        }
+    }
+}
+
+obj "HeroCar" = Car(wheel_r: 0.45, length: 3.6) {
+    at: [0, 0, 0]
+    // Replace a slot with a different component:
+    replace "roof" = box(1.5, 0.2, 1.8) {
+        at: [0, 0.1, 0]       // relative to "roof" slot!
+        color: #2c313d
+    }
+    // Replace a nested slot using dot path:
+    replace "FL.hubcap" = StarCap(color: #3be8ff)
+    // Remove/empty a slot completely:
+    replace "FR.hubcap" {}
+    // Custom inline children inside a replaced slot:
+    replace "RL.hubcap" {
+        child "Bolt" = cylinder(0.05, 0.04, segments: 6) { rot: [0, 0, 90] }
+    }
+}
+```
+
+### `replace` resolution order
+1. Dot-path (e.g. `"FL.hubcap"`): walks children/slots segment by segment from the current object.
+2. Direct child slot matching the name.
+3. Direct child object matching the name.
+4. Descendant slot matching the name.
+5. Descendant object matching the name.
+
+---
+
+## 7. Variables, Functions, Loops, Conditionals
+
+```mac
+let h = 3.0
+h = 4.0                 // reassign existing variable
+
+fn arch_height(x, span = 4.0) {
+    return max(0, 1 - (x / span) * (x / span)) * 2.0
+}
+
+for i in 0..8 {         // exclusive range: 0, 1, ..., 7
+    obj "Post_" + i = cylinder(0.08, 1.5, segments: 8) {
+        at: [cos(rad(i * 45)) * 2, 0.75, sin(rad(i * 45)) * 2]
+    }
+}
+
+for item in [["A", -1], ["B", 1]] {
+    let label = item[0]
+    let x = item[1]
+    obj label = cube(0.5) { at: [x, 0.25, 0] }
+}
+
+if h > 2 && true {
+    obj "Cap" = cube(1) { at: [0, h + 0.5, 0] }
+} else if h == 2 {
+    obj "Mid" = cube(0.75) { at: [0, h + 0.375, 0] }
+} else {
+    obj "Low" = cube(0.5) { at: [0, h + 0.25, 0] }
+}
+```
+
+- Operators: `+`, `-`, `*`, `/`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!`, `..`
+- String concatenation: `"Post_" + i`
+- Vector math: `[1, 2, 3] + [4, 5, 6]`, `[1, 2, 3] * 2`, `-[1, 2, 3]`
+- Member access: `v.x`, `v.y`, `v.z`, `v.w`, `c.r`, `c.g`, `c.b`, `c.a`, `list.len`, `module.export`
+- Constants: `PI`, `TAU`, `X = 0`, `Y = 1`, `Z = 2`
+- Math builtins: `sin`, `cos`, `tan`, `abs`, `sqrt`, `floor`, `ceil`, `round`, `rad`, `deg`, `pow`, `min`, `max`, `clamp`, `lerp`
+- Value builtins: `rgb(r, g, b)`, `rgba(r, g, b, a)`, `vec2(x, y)`, `vec3(x, y, z)`
+- Both `fn` and `component` support positional and named arguments plus optional default values (`param = expr`).
+
+---
+
+## 8. Primitives (all centered at local `[0, 0, 0]`)
+
+| Primitive | Parameters (positional or named) & defaults |
+|-----------|---------------------------------------------|
+| `cube(size)` | `size = 1.0` |
+| `box(w, h, d)` | `w/width = 1`, `h/height = 1`, `d/depth = 1` |
+| `plane(size)` | `size = 2.0` (lies on XZ plane, Y = 0) |
+| `quad(w, h)` | `w/width = 2`, `h/height = 2` (faces +Z, upright UVs) |
+| `sphere(radius, rings, segments)` | `r = 1.0`, `rings = 12`, `segments/seg = 16` |
+| `cylinder(radius, height, segments)` | `r = 0.5`, `h = 2.0`, `segments/seg = 16` (Y-axis) |
+| `cone(radius, height, segments)` | `r = 0.5`, `h = 2.0`, `segments/seg = 16` (Y-axis, tip at +h/2) |
+| `torus(major, minor, major_seg, minor_seg)` | `major/R = 1.0`, `minor/r = 0.3`, `major_seg = 24`, `minor_seg = 12` |
+| `circle(radius, segments)` | `r = 1.0`, `segments/seg = 16` (XZ plane) |
+| `poly(verts: [...], faces: [...])` | explicit vertex positions `[[x,y,z],...]` and CCW face indices `[[i,j,k,...],...]` |
+
+---
+
+## 9. Mesh Operations (inside `obj` / `child` body)
+
+| Operation | Parameters |
+|-----------|------------|
+| `extrude(face: n, dist: d)` | `face/f` or `faces: [...]`, `dist/distance/d = 0.5` |
+| `inset(face: n, factor: f)` | `face/f = 0`, `factor/amount = 0.2` |
+| `subdivide(face: n)` | omit `face` to subdivide all faces |
+| `loopcut(edge: n, cuts: c, slide: s)` | `edge/e = 0`, `cuts/n = 1`, `slide = 0` (`-0.95..0.95`) |
+| `delete_face(face: n)` | `face/f = 0` |
+| `delete_edge(edge: n)` | `edge/e = 0` |
+| `dissolve_edge(edge: n)` | `edge/e = 0` |
+| `mirror(axis: X, threshold: t)` | `axis = X`, `threshold/merge = 0.01` |
+| `solidify(thickness: t, offset: o)` | `thickness/t = 0.15`, `offset = -1.0` |
+| `smooth(angle: a)` | `angle = 45.0` |
+| `flat()` | flat normals |
+| `uv_box(scale: s)` | `scale = 1.0` |
+| `uv_planar()` | planar UV projection |
+| `uv_pack(margin: m)` | `margin = 0.02` |
+| `uv_swatch(u: u, v: v)` | collapse UVs to palette point `(u, v)` |
+| `weld(tolerance: t)` | `tolerance = 0.001` |
+| `triangulate()` | fan-triangulate n-gons |
+| `translate(x, y, z)` | shift vertices in local mesh space |
+| `rotate_mesh(x, y, z)` | rotate vertices (degrees) in local mesh space |
+| `scale_mesh(x, y, z)` | scale vertices in local mesh space |
+
+**Box default face indices** (for `extrude`/`inset`): `0` = +Z (front), `1` = -Z (back), `2` = -X (left), `3` = +X (right), `4` = +Y (top), `5` = -Y (bottom).
+
+---
+
+## 10. Rigging, Skinning, IK & Animation
+
+```mac
+rig "HeroRig" {
+    bone "Pelvis" {
+        head: [0, 0.9, 0]
+        tail: [0, 1.1, 0]
+        radius: 0.22
+    }
+    bone "Spine" {
+        parent: "Pelvis"    // inherits Pelvis tail as head if omitted
+        tail: [0, 1.4, 0]
+    }
+    bone "UpperArm_L" {
+        parent: "Spine"
+        head: [0.3, 1.35, 0]
+        tail: [0.65, 1.1, 0]
+    }
+    mirror_bones(from: "_L", to: "_R", axis: X)
+}
+
+// Smooth skinning (deforming mesh — add loopcuts near joints!)
+obj "Torso" = box(0.46, 0.66, 0.28) {
+    at: [0, 1.21, 0]
+    loopcut(edge: 1, cuts: 3)
+    rig: HeroRig
+    skin(mode: "smooth", falloff: 2.5, max_influences: 3)
+    smooth_weights(iterations: 2, factor: 0.45)
+    prune_weights(threshold: 0.01)
+    normalize_weights()
+}
+
+// Rigid attachment (hard-surface armor, props, robot limbs)
+obj "Helmet" = box(0.36, 0.36, 0.36) {
+    at: [0, 1.85, 0]
+    rig: HeroRig
+    attach(bone: "Head")
+}
+
+// Localized weight painting override
+// weight(bone: "Spine", center: [0, 1.3, 0], radius: 0.4, strength: 0.8)
+
+anim "Walk" {
+    rig: HeroRig
+    fps: 30
+    duration: 1.0
+    loop: true
+
+    key 0.0 {
+        ease: "smooth"      // "linear" | "smooth" | "ease_in" | "ease_out" | "step"
+        pose "Spine" { rot: [4, 6, 0], pos: [0, 0, 0], scale: [1, 1, 1] }
+        ik "Shin_L" { target: [0.15, 0.14, 0.28], pole: [0.15, 0.55, 1.0], chain: 2 }
+    }
+    key 0.5 {
+        ease: "smooth"
+        pose "Spine" { rot: [4, -6, 0] }
+        ik "Shin_L" { target: [0.15, 0.10, -0.24], pole: [0.15, 0.55, 1.0], chain: 2 }
+    }
+    key 1.0 {
+        ease: "smooth"
+        pose "Spine" { rot: [4, 6, 0] }
+        ik "Shin_L" { target: [0.15, 0.14, 0.28], pole: [0.15, 0.55, 1.0], chain: 2 }
+    }
+}
+```
+
+Bone properties: `head`, `tail`, `parent`, `roll`, `radius`/`r`, `weight`, `deform`, `length`.
+Notes:
+- Rigged objects have their local `at`/`rot`/`scale` baked into vertices at compile time to match the glTF 2.0 skinned-mesh spec. Do not nest rigged meshes under moving `group`s if exporting glTF.
+- IK targets are baked into FK bone rotations at compile time.
+- Rigged scenes must be exported to `.glb` or `.gltf` (not `.obj`) to preserve skeletons, skin weights, and animations.
+- `macaron check` validates duplicate bone names, invalid/cyclic parents, zero-length bones, and unweighted vertices.
+
+---
+
+## 11. CLI & Viewer Controls
+
+### CLI
+```text
+macaron init <name>              Create project (macaron.json + scene.mac)
+macaron check [file|dir|dev]     Validate syntax, mesh stats, rigs, weights
+macaron build [file|dir|dev]     Compile to OBJ/GLB/glTF (-o path, --glb, --gltf, --obj)
+macaron watch [file|dir|dev]     Auto-rebuild when script OR any imported file changes
+macaron view  [file|dir|dev]     Launch macaron-view
+macaron code  [file|dir|dev]     Launch macaron-code
+macaron status [path|dev]        Print manifest and script status
+macaron doctor [path|dev]        Validate project layout
+```
+
+### `macaron-view` Controls
+| Input | Action |
+|-------|--------|
+| MMB drag / Alt+LMB drag | Orbit |
+| Shift+MMB drag | Pan |
+| Wheel | Zoom |
+| LMB click | Select object |
+| `F` | Focus selected object |
+| `F5` | Force reload script |
+| `Ctrl+S` | Export manifest mesh & save `macaron.json` |
+| `Z` | Cycle Studio / Wireframe / X-Ray |
+| `I` | Toggle face/edge/vertex Index Probe |
+| `B` | Toggle skeleton / bone visualization (also in Scene menu & Inspector) |
+| `N` | Toggle vertex normals |
+| `G` | Toggle grid / axis ticks |
+| `Space` | Play / Pause animation |
+| `[` / `]` | Previous / Next animation clip |
+| `Tab` | Toggle Zen mode (hide/show panels) |
+| `Numpad 1/3/7` (Ctrl for opposite) | Front/Right/Top (Back/Left/Bottom) |
+| `Numpad 5` | Toggle Orthographic |
+
+---
+
+## 12. Authoring Best Practices for LLMs
+
+1. **Always ground objects cleanly**: `cylinder(r, h)` and `box(w, h, d)` are centered at `y = 0`, so set `at: [x, h / 2, z]` to sit on the ground plane.
+2. **Compose with `component` + `slot` + `replace`**: Extract repeating assemblies (wheels, pillars, limbs, turrets, modular walls) into `component`s with sensible defaults, and keep each component centered at `(0, 0, 0)`.
+3. **Split large scenes across files**: Put shared materials in `mats/*.mac`, reusable parts in `parts/*.mac`, and assemble in `scene.mac` with `import "..." as alias`.
+4. **Use `attach(bone: ...)` for hard-surface/robots**, `skin(...)` + `loopcut(...)` for bendable organic meshes.
+5. **Run `macaron check`** after writing scenes to catch syntax errors, bad face indices, unknown bones/rigs, and unweighted vertices.
+6. **Avoid `fn` when you want a multi-object hierarchy**: `fn` returns a single `mesh.Data` (or number/list/material); `component` returns a full multi-object `valPrefab` with relative coordinates, materials, and slots.
+7. **Common mistake — forgetting `key` wrap-around**: For looping animations, repeat the `key 0.0` pose at `key duration` for smooth looping.

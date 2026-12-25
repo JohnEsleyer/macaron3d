@@ -12,15 +12,15 @@ func TestHighlightLineTokens(t *testing.T) {
 	spanText := func(sp HighlightSpan) string { return string(runes[sp.Start:sp.End]) }
 
 	want := map[string]HighlightKind{
-		"obj":    HLKeyword,
-		`"Base"`: HLString,
-		"box":    HLPrimitive,
-		"color":  HLProperty,
+		"obj":     HLKeyword,
+		`"Base"`:  HLString,
+		"box":     HLPrimitive,
+		"color":   HLProperty,
 		"#ff8800": HLColor,
-		"smooth": HLMeshOp,
-		"angle":  HLProperty,
-		"1.5":    HLNumber,
-		"// ok":  HLComment,
+		"smooth":  HLMeshOp,
+		"angle":   HLProperty,
+		"1.5":     HLNumber,
+		"// ok":   HLComment,
 	}
 	got := make(map[string]HighlightKind)
 	var colorFound bool

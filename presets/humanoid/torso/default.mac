@@ -1,0 +1,67 @@
+// Default humanoid torso: Bot Buddy chest, core, backpack & hourglass neck.
+import "../materials.mac"
+
+component Torso(
+    rig_name = "BotRig",
+    body = body_mat,
+    armor = armor_mat,
+    joint = joint_mat,
+    glow = visor_glow
+) {
+    child "PelvisBlock" = box(0.34, 0.22, 0.26) {
+        at: [0, 0.94, -0.01]
+        material: body
+        rig: rig_name
+        attach(bone: "Pelvis")
+    }
+    child "SpineCore" = box(0.28, 0.22, 0.22) {
+        at: [0, 1.14, -0.01]
+        material: joint
+        rig: rig_name
+        attach(bone: "Spine")
+    }
+    child "Chest" = box(0.50, 0.34, 0.34) {
+        at: [0, 1.39, 0]
+        material: body
+        inset(face: 0, factor: 0.22)
+        extrude(face: 0, dist: 0.03)
+        rig: rig_name
+        attach(bone: "Chest")
+    }
+    child "ChestCore" = box(0.16, 0.10, 0.04) {
+        at: [0, 1.40, 0.19]
+        material: glow
+        rig: rig_name
+        attach(bone: "Chest")
+    }
+    child "Backpack" = box(0.30, 0.28, 0.14) {
+        at: [0, 1.38, -0.22]
+        material: armor
+        inset(face: 1, factor: 0.22)
+        extrude(face: 1, dist: 0.03)
+        rig: rig_name
+        attach(bone: "Chest")
+    }
+    child "NeckLower" = cone(0.14, 0.12, segments: 20) {
+        at: [0, 1.59, 0]
+        material: joint
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "Neck")
+    }
+    child "NeckRing" = cylinder(0.085, 0.036, segments: 20) {
+        at: [0, 1.635, 0]
+        material: glow
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "Neck")
+    }
+    child "NeckUpper" = cone(0.14, 0.12, segments: 20) {
+        at: [0, 1.68, 0]
+        rot: [180, 0, 0]
+        material: joint
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "Neck")
+    }
+}

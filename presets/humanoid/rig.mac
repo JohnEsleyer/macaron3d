@@ -1,0 +1,68 @@
+// Canonical humanoid T-pose skeleton (Y-up, facing +Z).
+rig "BotRig" {
+    bone "Pelvis" {
+        head: [0, 0.84, 0]
+        tail: [0, 1.04, 0]
+    }
+    bone "Spine" {
+        parent: "Pelvis"
+        head: [0, 1.04, 0]
+        tail: [0, 1.24, 0]
+    }
+    bone "Chest" {
+        parent: "Spine"
+        head: [0, 1.24, 0]
+        tail: [0, 1.54, 0]
+    }
+    bone "Neck" {
+        parent: "Chest"
+        head: [0, 1.54, 0]
+        tail: [0, 1.72, 0]
+    }
+    bone "Head" {
+        parent: "Neck"
+        head: [0, 1.72, 0]
+        tail: [0, 2.16, 0]
+    }
+
+    // Left Arm in T-pose (+X), mirrored to _R
+    bone "Shoulder_L" {
+        parent: "Chest"
+        head: [0.24, 1.42, 0]
+        tail: [0.36, 1.42, 0]
+    }
+    bone "UpperArm_L" {
+        parent: "Shoulder_L"
+        head: [0.36, 1.42, 0]
+        tail: [0.68, 1.42, 0]
+    }
+    bone "ForeArm_L" {
+        parent: "UpperArm_L"
+        head: [0.68, 1.42, 0]
+        tail: [1.00, 1.42, 0]
+    }
+    bone "Hand_L" {
+        parent: "ForeArm_L"
+        head: [1.00, 1.42, 0]
+        tail: [1.16, 1.42, 0]
+    }
+
+    // Left Leg, mirrored to _R
+    bone "Thigh_L" {
+        parent: "Pelvis"
+        head: [0.14, 0.84, 0]
+        tail: [0.14, 0.46, 0]
+    }
+    bone "Shin_L" {
+        parent: "Thigh_L"
+        head: [0.14, 0.46, 0]
+        tail: [0.14, 0.08, 0]
+    }
+    bone "Foot_L" {
+        parent: "Shin_L"
+        head: [0.14, 0.08, 0]
+        tail: [0.14, 0.02, 0.16]
+    }
+
+    mirror_bones(from: "_L", to: "_R", axis: X)
+}

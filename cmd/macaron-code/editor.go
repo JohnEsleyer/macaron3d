@@ -43,11 +43,29 @@ type toolbarBtn struct {
 	accent bool
 }
 
+type sidebarRow struct {
+	isDir    bool
+	name     string
+	relPath  string
+	depth    int
+	expanded bool
+}
+
+type dirTreeNode struct {
+	name    string
+	relPath string
+	dirs    []*dirTreeNode
+	files   []string // relative slash paths
+}
+
 // Editor holds all UI, highlighting, diagnostic, and file state for macaron-code.
 type Editor struct {
-	ProjectRoot string
-	FilePath    string
-	Files       []string
+	ProjectRoot   string
+	FilePath      string
+	Files         []string
+	SidebarRows   []sidebarRow
+	CollapsedDirs map[string]bool
+	SidebarScroll float32
 
 	Buf           *Buffer
 	Highlights    [][]lang.HighlightSpan
@@ -93,16 +111,17 @@ type Editor struct {
 
 func NewEditor(projectRoot, filePath string) *Editor {
 	e := &Editor{
-		ProjectRoot:  projectRoot,
-		FilePath:     filePath,
-		Buf:          NewBuffer(),
-		HLVersion:    -1,
-		ShowSidebar:  true,
-		SidebarWidth: sidebarWidthDef,
-		FontSize:     defFontSize,
-		ErrLine:      -1,
-		ErrCol:       -1,
-		repeats:      make(map[int32]*keyRepeatState),
+		ProjectRoot:   projectRoot,
+		FilePath:      filePath,
+		CollapsedDirs: make(map[string]bool),
+		Buf:           NewBuffer(),
+		HLVersion:     -1,
+		ShowSidebar:   true,
+		SidebarWidth:  sidebarWidthDef,
+		FontSize:      defFontSize,
+		ErrLine:       -1,
+		ErrCol:        -1,
+		repeats:       make(map[int32]*keyRepeatState),
 	}
 	e.loadFont()
 	e.recomputeMetrics()
@@ -137,9 +156,10 @@ func (e *Editor) loadFont() {
 		if _, err := os.Stat(p); err != nil {
 			continue
 		}
-		f := rl.LoadFontEx(p, 32, nil, 0)
+		f := rl.LoadFontEx(p, 48, nil, 0)
 		if f.Texture.ID != 0 && f.BaseSize > 0 {
-			rl.SetTextureFilter(f.Texture, rl.FilterBilinear)
+			rl.GenTextureMipmaps(&f.Texture)
+			rl.SetTextureFilter(f.Texture, rl.FilterTrilinear)
 			e.Font = f
 			e.HasCustomFont = true
 			return
@@ -173,28 +193,133 @@ func (e *Editor) setFontSize(size float32) {
 
 func (e *Editor) refreshFileList() {
 	e.Files = nil
-	entries, err := os.ReadDir(e.ProjectRoot)
-	if err != nil {
+	if e.ProjectRoot == "" {
+		e.rebuildSidebarRows()
 		return
 	}
 	var macFiles []string
 	var otherFiles []string
-	for _, ent := range entries {
-		if ent.IsDir() {
-			continue
+	_ = filepath.WalkDir(e.ProjectRoot, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
 		}
-		name := ent.Name()
-		ext := strings.ToLower(filepath.Ext(name))
+		if d.IsDir() {
+			name := d.Name()
+			if path != e.ProjectRoot && (strings.HasPrefix(name, ".") || name == "node_modules") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, rerr := filepath.Rel(e.ProjectRoot, path)
+		if rerr != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		ext := strings.ToLower(filepath.Ext(rel))
 		switch {
 		case ext == ".mac":
-			macFiles = append(macFiles, name)
-		case name == "macaron.json":
-			otherFiles = append(otherFiles, name)
+			macFiles = append(macFiles, rel)
+		case rel == "macaron.json":
+			otherFiles = append(otherFiles, rel)
 		}
-	}
+		return nil
+	})
 	sort.Strings(macFiles)
 	sort.Strings(otherFiles)
 	e.Files = append(macFiles, otherFiles...)
+	e.rebuildSidebarRows()
+}
+
+func (e *Editor) rebuildSidebarRows() {
+	if e.CollapsedDirs == nil {
+		e.CollapsedDirs = make(map[string]bool)
+	}
+	root := &dirTreeNode{}
+	dirMap := map[string]*dirTreeNode{"": root}
+
+	var getDir func(relDir string) *dirTreeNode
+	getDir = func(relDir string) *dirTreeNode {
+		if n, ok := dirMap[relDir]; ok {
+			return n
+		}
+		parentDir := filepath.ToSlash(filepath.Dir(relDir))
+		if parentDir == "." {
+			parentDir = ""
+		}
+		parent := getDir(parentDir)
+		n := &dirTreeNode{name: filepath.Base(relDir), relPath: relDir}
+		parent.dirs = append(parent.dirs, n)
+		dirMap[relDir] = n
+		return n
+	}
+
+	for _, rel := range e.Files {
+		dir := filepath.ToSlash(filepath.Dir(rel))
+		if dir == "." {
+			dir = ""
+		}
+		node := getDir(dir)
+		node.files = append(node.files, rel)
+	}
+
+	var rows []sidebarRow
+	var flatten func(n *dirTreeNode, depth int)
+	flatten = func(n *dirTreeNode, depth int) {
+		sort.Slice(n.dirs, func(i, j int) bool {
+			return strings.ToLower(n.dirs[i].name) < strings.ToLower(n.dirs[j].name)
+		})
+		sort.Slice(n.files, func(i, j int) bool {
+			return strings.ToLower(filepath.Base(n.files[i])) < strings.ToLower(filepath.Base(n.files[j]))
+		})
+		for _, d := range n.dirs {
+			expanded := !e.CollapsedDirs[d.relPath]
+			rows = append(rows, sidebarRow{
+				isDir:    true,
+				name:     d.name,
+				relPath:  d.relPath,
+				depth:    depth,
+				expanded: expanded,
+			})
+			if expanded {
+				flatten(d, depth+1)
+			}
+		}
+		for _, f := range n.files {
+			rows = append(rows, sidebarRow{
+				isDir:   false,
+				name:    filepath.Base(f),
+				relPath: f,
+				depth:   depth,
+			})
+		}
+	}
+	flatten(root, 0)
+	e.SidebarRows = rows
+}
+
+func (e *Editor) toggleDir(relPath string) {
+	if e.CollapsedDirs == nil {
+		e.CollapsedDirs = make(map[string]bool)
+	}
+	e.CollapsedDirs[relPath] = !e.CollapsedDirs[relPath]
+	e.rebuildSidebarRows()
+}
+
+func (e *Editor) sidebarToggleRect() (x, y, w, h float32) {
+	if e.ShowSidebar {
+		return e.SidebarWidth - 28, topBarHeight + 3, 22, 20
+	}
+	return 0, topBarHeight + 6, 18, 28
+}
+
+func (e *Editor) sidebarScrollMax(sh float32) float32 {
+	rowH := float32(24)
+	viewH := sh - topBarHeight - statusBarHeight - 32
+	contentH := float32(len(e.SidebarRows))*rowH + 8
+	if contentH > viewH {
+		return contentH - viewH
+	}
+	return 0
 }
 
 func (e *Editor) loadCurrentFile(quiet bool) {
@@ -617,6 +742,19 @@ func (e *Editor) handleMouse(sw, sh float32) {
 		rl.SetMouseCursor(rl.MouseCursorDefault)
 	}
 
+	// Mouse wheel scrolling inside sidebar directory tree.
+	if wheel := rl.GetMouseWheelMove(); wheel != 0 && inSidebar {
+		e.SidebarScroll -= wheel * 48
+		maxSB := e.sidebarScrollMax(sh)
+		if e.SidebarScroll < 0 {
+			e.SidebarScroll = 0
+		}
+		if e.SidebarScroll > maxSB {
+			e.SidebarScroll = maxSB
+		}
+		return
+	}
+
 	// Mouse wheel scrolling inside editor.
 	if wheel := rl.GetMouseWheelMove(); wheel != 0 && mp.X >= ex && mp.Y >= ey && mp.Y < ey+eh {
 		shift := rl.IsKeyDown(rl.KeyLeftShift) || rl.IsKeyDown(rl.KeyRightShift)
@@ -679,12 +817,31 @@ func (e *Editor) handleMouse(sw, sh float32) {
 			return
 		}
 
-		// Sidebar file click.
+		// Sidebar collapse/expand toggle button ('<' inside header, '>' tab when collapsed).
+		tx, ty, tw, th := e.sidebarToggleRect()
+		if mp.X >= tx && mp.X <= tx+tw && mp.Y >= ty && mp.Y <= ty+th {
+			e.ShowSidebar = !e.ShowSidebar
+			return
+		}
+
+		// Sidebar directory tree row click.
 		if inSidebar {
-			rowH := float32(26)
-			idx := int((mp.Y - topBarHeight - 30) / rowH)
-			if idx >= 0 && idx < len(e.Files) {
-				e.openFile(filepath.Join(e.ProjectRoot, e.Files[idx]))
+			listTop := topBarHeight + 30
+			if mp.Y >= listTop {
+				rowH := float32(24)
+				idx := int((mp.Y - listTop + e.SidebarScroll) / rowH)
+				if idx >= 0 && idx < len(e.SidebarRows) {
+					row := e.SidebarRows[idx]
+					if row.isDir {
+						e.toggleDir(row.relPath)
+						maxSB := e.sidebarScrollMax(sh)
+						if e.SidebarScroll > maxSB {
+							e.SidebarScroll = maxSB
+						}
+					} else {
+						e.openFile(filepath.Join(e.ProjectRoot, filepath.FromSlash(row.relPath)))
+					}
+				}
 			}
 			return
 		}

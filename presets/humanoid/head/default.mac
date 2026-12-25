@@ -1,0 +1,27 @@
+// Default humanoid head: Bot Buddy box head (NO antenna).
+import "../materials.mac"
+
+component Head(
+    rig_name = "BotRig",
+    body = body_mat,
+    eye = eye_mat
+) {
+    child "HeadShell" = box(0.42, 0.44, 0.38) {
+        at: [0, 1.94, 0]
+        material: body
+        inset(face: 0, factor: 0.14)
+        extrude(face: 0, dist: -0.02)
+        rig: rig_name
+        attach(bone: "Head")
+    }
+    for ex in [-0.085, 0.085] {
+        child "Eye_" + ex = sphere(0.048, rings: 12, segments: 16) {
+            at: [ex, 1.96, 0.175]
+            scale: [0.85, 1.40, 0.55]
+            material: eye
+            smooth(angle: 60)
+            rig: rig_name
+            attach(bone: "Head")
+        }
+    }
+}

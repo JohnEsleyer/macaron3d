@@ -1,0 +1,276 @@
+// Bot Buddy reusable parts.
+// Each component is modeled around its own (0, 0, 0) origin and can be
+// assembled into larger objects, parameterized, or replaced via slots.
+import "../materials.mac"
+
+// --- Torso: pelvis, waist, chest, backpack and hourglass neck ---
+component Torso(
+    rig_name = "BotRig",
+    body = body_mat,
+    armor = armor_mat,
+    joint = joint_mat,
+    glow = visor_glow
+) {
+    child "PelvisBlock" = box(0.34, 0.22, 0.26) {
+        at: [0, 0.94, -0.01]
+        material: body
+        rig: rig_name
+        attach(bone: "Pelvis")
+    }
+    child "SpineCore" = box(0.28, 0.22, 0.22) {
+        at: [0, 1.14, -0.01]
+        material: joint
+        rig: rig_name
+        attach(bone: "Spine")
+    }
+    child "Chest" = box(0.50, 0.34, 0.34) {
+        at: [0, 1.39, 0]
+        material: body
+        inset(face: 0, factor: 0.22)
+        extrude(face: 0, dist: 0.03)
+        rig: rig_name
+        attach(bone: "Chest")
+    }
+    child "ChestCore" = box(0.16, 0.10, 0.04) {
+        at: [0, 1.40, 0.19]
+        material: glow
+        rig: rig_name
+        attach(bone: "Chest")
+    }
+    child "Backpack" = box(0.30, 0.28, 0.14) {
+        at: [0, 1.38, -0.22]
+        material: armor
+        inset(face: 1, factor: 0.22)
+        extrude(face: 1, dist: 0.03)
+        rig: rig_name
+        attach(bone: "Chest")
+    }
+
+    child "NeckLower" = cone(0.14, 0.12, segments: 20) {
+        at: [0, 1.59, 0]
+        material: joint
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "Neck")
+    }
+    child "NeckRing" = cylinder(0.085, 0.036, segments: 20) {
+        at: [0, 1.635, 0]
+        material: glow
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "Neck")
+    }
+    child "NeckUpper" = cone(0.14, 0.12, segments: 20) {
+        at: [0, 1.68, 0]
+        rot: [180, 0, 0]
+        material: joint
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "Neck")
+    }
+}
+
+// --- Head: box head, glossy eyes, and a replaceable antenna slot ---
+component Head(
+    rig_name = "BotRig",
+    body = body_mat,
+    joint = joint_mat,
+    eye = eye_mat,
+    glow = visor_glow
+) {
+    child "HeadShell" = box(0.42, 0.44, 0.38) {
+        at: [0, 1.94, 0]
+        material: body
+        inset(face: 0, factor: 0.14)
+        extrude(face: 0, dist: -0.02)
+        rig: rig_name
+        attach(bone: "Head")
+    }
+    for ex in [-0.085, 0.085] {
+        child "Eye_" + ex = sphere(0.048, rings: 12, segments: 16) {
+            at: [ex, 1.96, 0.175]
+            scale: [0.85, 1.40, 0.55]
+            material: eye
+            smooth(angle: 60)
+            rig: rig_name
+            attach(bone: "Head")
+        }
+    }
+
+    // Default antenna; callers can replace "Head.antenna" with another component.
+    slot "antenna" {
+        at: [0, 2.16, 0]
+        child "AntennaStem" = cylinder(0.018, 0.16, segments: 10) {
+            at: [0, 0.08, 0]
+            material: joint
+            smooth(angle: 60)
+            rig: rig_name
+            attach(bone: "Head")
+        }
+        child "AntennaBulb" = sphere(0.042, rings: 10, segments: 12) {
+            at: [0, 0.17, 0]
+            material: glow
+            smooth(angle: 60)
+            rig: rig_name
+            attach(bone: "Head")
+        }
+    }
+}
+
+// --- Arm: shoulder, upper arm, elbow, forearm, wrist and pincers ---
+component Arm(
+    side = 1,
+    tag = "_L",
+    rig_name = "BotRig",
+    body = body_mat,
+    joint = joint_mat
+) {
+    child "ShoulderBall" + tag = sphere(0.12, rings: 12, segments: 16) {
+        at: [side * 0.26, 1.42, 0]
+        material: body
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "Shoulder" + tag)
+    }
+    child "ShoulderCap" + tag = sphere(0.086, rings: 10, segments: 14) {
+        at: [side * 0.36, 1.42, 0]
+        material: joint
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "UpperArm" + tag)
+    }
+    child "UpperArm" + tag = cylinder(0.068, 0.32, segments: 16) {
+        at: [side * 0.52, 1.42, 0]
+        rot: [0, 0, side * -90]
+        material: body
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "UpperArm" + tag)
+    }
+    child "Elbow" + tag = sphere(0.082, rings: 10, segments: 14) {
+        at: [side * 0.68, 1.42, 0]
+        material: joint
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "ForeArm" + tag)
+    }
+    child "ForeArm" + tag = cylinder(0.064, 0.32, segments: 16) {
+        at: [side * 0.84, 1.42, 0]
+        rot: [0, 0, side * -90]
+        material: body
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "ForeArm" + tag)
+    }
+    child "Wrist" + tag = sphere(0.080, rings: 10, segments: 14) {
+        at: [side * 1.00, 1.42, 0]
+        material: joint
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "Hand" + tag)
+    }
+    for cz in [-0.045, 0.045] {
+        child "Claw_" + cz + tag = box(0.12, 0.065, 0.045) {
+            at: [side * 1.10, 1.42, cz]
+            material: joint
+            rig: rig_name
+            attach(bone: "Hand" + tag)
+        }
+    }
+}
+
+// --- Leg: hip, thigh, knee, shin, ankle and foot ---
+component Leg(
+    side = 1,
+    tag = "_L",
+    rig_name = "BotRig",
+    body = body_mat,
+    joint = joint_mat
+) {
+    child "HipJoint" + tag = sphere(0.085, rings: 10, segments: 14) {
+        at: [side * 0.14, 0.84, 0]
+        material: joint
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "Thigh" + tag)
+    }
+    child "Thigh" + tag = cylinder(0.074, 0.38, segments: 16) {
+        at: [side * 0.14, 0.65, 0]
+        material: body
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "Thigh" + tag)
+    }
+    child "Knee" + tag = sphere(0.080, rings: 10, segments: 14) {
+        at: [side * 0.14, 0.46, 0]
+        material: joint
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "Shin" + tag)
+    }
+    child "Shin" + tag = cylinder(0.068, 0.38, segments: 16) {
+        at: [side * 0.14, 0.27, 0]
+        material: body
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "Shin" + tag)
+    }
+    child "Ankle" + tag = sphere(0.070, rings: 10, segments: 14) {
+        at: [side * 0.14, 0.08, 0]
+        material: joint
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "Foot" + tag)
+    }
+    child "Foot" + tag = box(0.16, 0.08, 0.26) {
+        at: [side * 0.14, 0.04, 0.05]
+        material: joint
+        rig: rig_name
+        attach(bone: "Foot" + tag)
+    }
+}
+
+// --- Beacon: alternate antenna replacement used by the Bot Buddy scene ---
+component Beacon(
+    rig_name = "BotRig",
+    joint = joint_mat,
+    glow = visor_glow
+) {
+    child "BeaconStem" = cylinder(0.018, 0.16, segments: 10) {
+        at: [0, 0.08, 0]
+        material: joint
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "Head")
+    }
+    child "BeaconRing" = torus(0.058, 0.012, major_seg: 16, minor_seg: 8) {
+        at: [0, 0.17, 0]
+        material: glow
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "Head")
+    }
+    child "BeaconBulb" = sphere(0.042, rings: 10, segments: 12) {
+        at: [0, 0.17, 0]
+        material: glow
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "Head")
+    }
+}
+
+// --- Bot: higher-order composition; part components are parameters ---
+component Bot(
+    rig_name = "BotRig",
+    torso_type = Torso,
+    head_type = Head,
+    arm_type = Arm,
+    leg_type = Leg
+) {
+    child "Torso" = torso_type(rig_name: rig_name) {}
+    child "Head" = head_type(rig_name: rig_name) {}
+    child "Arm_L" = arm_type(side: 1, tag: "_L", rig_name: rig_name) {}
+    child "Arm_R" = arm_type(side: -1, tag: "_R", rig_name: rig_name) {}
+    child "Leg_L" = leg_type(side: 1, tag: "_L", rig_name: rig_name) {}
+    child "Leg_R" = leg_type(side: -1, tag: "_R", rig_name: rig_name) {}
+}

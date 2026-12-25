@@ -57,7 +57,7 @@ func main() {
 
 	root, file := resolveTarget(arg)
 
-	rl.SetConfigFlags(rl.FlagWindowResizable | rl.FlagVsyncHint)
+	rl.SetConfigFlags(rl.FlagWindowResizable | rl.FlagVsyncHint | rl.FlagMsaa4xHint | rl.FlagWindowHighdpi)
 	rl.InitWindow(1160, 760, fmt.Sprintf("%s - Macaron Code", filepath.Base(file)))
 	defer rl.CloseWindow()
 	rl.SetExitKey(0)

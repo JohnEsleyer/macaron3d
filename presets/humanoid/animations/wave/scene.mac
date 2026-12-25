@@ -1,0 +1,24 @@
+// Standalone humanoid Wave animation project.
+// Swap any body part slot right inside obj "Character":
+//   import "../../arm/gauntlet.mac" as custom_arm
+//   replace "arm_l" = custom_arm.Arm(side: 1, tag: "_L", rig_name: "BotRig")
+//   replace "arm_r" = custom_arm.Arm(side: -1, tag: "_R", rig_name: "BotRig")
+scene "Humanoid — Wave" {
+    grid: true
+    bg: #1c1d20
+}
+
+camera {
+    pos: [2.2, 1.6, 3.2]
+    target: [0.0, 1.1, 0.0]
+    fov: 42
+}
+
+import "../../materials.mac"
+import "../../rig.mac"
+import "../../character.mac" as bot
+import "../wave.mac"
+
+obj "Character" = bot.Bot(rig_name: "BotRig") {
+    at: [0, 0, 0]
+}

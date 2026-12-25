@@ -18,6 +18,8 @@ go.work.sum
 
 # Build cache
 /tmp/
+/c/.raylib/
+/c/bin/
 
 # IDE / OS
 .idea/

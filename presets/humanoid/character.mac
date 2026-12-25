@@ -1,0 +1,36 @@
+// Default anthropomorphic character assembly: Bot Buddy (NO antenna).
+// Every body part sits in a named slot so callers can swap any part cleanly:
+//   replace "head" = custom_head.Head(rig_name: "BotRig")
+import "materials.mac"
+import "head/default.mac" as default_head
+import "head/visor.mac" as visor_head
+import "torso/default.mac" as default_torso
+import "arm/default.mac" as default_arm
+import "leg/default.mac" as default_leg
+
+component Bot(
+    rig_name = "BotRig",
+    torso_type = default_torso.Torso,
+    head_type = visor_head.Head,
+    arm_type = default_arm.Arm,
+    leg_type = default_leg.Leg
+) {
+    slot "torso" {
+        child "Torso" = torso_type(rig_name: rig_name) {}
+    }
+    slot "head" {
+        child "Head" = head_type(rig_name: rig_name) {}
+    }
+    slot "arm_l" {
+        child "Arm_L" = arm_type(side: 1, tag: "_L", rig_name: rig_name) {}
+    }
+    slot "arm_r" {
+        child "Arm_R" = arm_type(side: -1, tag: "_R", rig_name: rig_name) {}
+    }
+    slot "leg_l" {
+        child "Leg_L" = leg_type(side: 1, tag: "_L", rig_name: rig_name) {}
+    }
+    slot "leg_r" {
+        child "Leg_R" = leg_type(side: -1, tag: "_R", rig_name: rig_name) {}
+    }
+}

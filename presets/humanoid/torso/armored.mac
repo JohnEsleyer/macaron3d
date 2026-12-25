@@ -1,0 +1,57 @@
+// Alternate humanoid torso: heavy armored chestplate, belt & collar guard.
+import "../materials.mac"
+
+component Torso(
+    rig_name = "BotRig",
+    body = body_mat,
+    trim = trim_mat,
+    joint = joint_mat,
+    glow = visor_glow
+) {
+    child "PelvisArmor" = box(0.38, 0.22, 0.30) {
+        at: [0, 0.94, 0]
+        material: joint
+        rig: rig_name
+        attach(bone: "Pelvis")
+    }
+    child "BeltBuckle" = box(0.12, 0.08, 0.06) {
+        at: [0, 0.98, 0.15]
+        material: glow
+        rig: rig_name
+        attach(bone: "Pelvis")
+    }
+    child "SpineCore" = box(0.30, 0.22, 0.24) {
+        at: [0, 1.14, 0]
+        material: body
+        rig: rig_name
+        attach(bone: "Spine")
+    }
+    child "ChestPlate" = box(0.56, 0.36, 0.38) {
+        at: [0, 1.39, 0.01]
+        material: trim
+        inset(face: 0, factor: 0.20)
+        extrude(face: 0, dist: 0.05)
+        rig: rig_name
+        attach(bone: "Chest")
+    }
+    child "ReactorCore" = cylinder(0.065, 0.05, segments: 12) {
+        at: [0, 1.40, 0.24]
+        rot: [90, 0, 0]
+        material: glow
+        rig: rig_name
+        attach(bone: "Chest")
+    }
+    child "JetPack" = box(0.36, 0.34, 0.18) {
+        at: [0, 1.40, -0.24]
+        material: joint
+        rig: rig_name
+        attach(bone: "Chest")
+    }
+    child "NeckCollar" = cylinder(0.11, 0.18, segments: 14) {
+        at: [0, 1.63, 0]
+        material: joint
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "Neck")
+    }
+}

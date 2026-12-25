@@ -1,0 +1,45 @@
+// Alternate humanoid leg: armored thigh, shin guard & heavy boot.
+import "../materials.mac"
+
+component Leg(
+    side = 1,
+    tag = "_L",
+    rig_name = "BotRig",
+    body = body_mat,
+    trim = trim_mat,
+    joint = joint_mat
+) {
+    child "HipJoint" + tag = sphere(0.086, rings: 10, segments: 12) {
+        at: [side * 0.14, 0.84, 0]
+        material: joint
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "Thigh" + tag)
+    }
+    child "Thigh" + tag = box(0.16, 0.36, 0.18) {
+        at: [side * 0.14, 0.65, 0]
+        material: body
+        rig: rig_name
+        attach(bone: "Thigh" + tag)
+    }
+    child "KneeGuard" + tag = box(0.14, 0.12, 0.08) {
+        at: [side * 0.14, 0.46, 0.10]
+        material: trim
+        rig: rig_name
+        attach(bone: "Shin" + tag)
+    }
+    child "ShinArmor" + tag = box(0.17, 0.34, 0.19) {
+        at: [side * 0.14, 0.27, 0]
+        material: trim
+        rig: rig_name
+        attach(bone: "Shin" + tag)
+    }
+    child "HeavyBoot" + tag = box(0.20, 0.12, 0.30) {
+        at: [side * 0.14, 0.06, 0.06]
+        material: joint
+        inset(face: 0, factor: 0.2)
+        extrude(face: 0, dist: 0.04)
+        rig: rig_name
+        attach(bone: "Foot" + tag)
+    }
+}

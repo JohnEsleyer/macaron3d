@@ -1,0 +1,43 @@
+// Alternate humanoid arm: boxy armored shoulder, gauntlet forearm & fist.
+import "../materials.mac"
+
+component Arm(
+    side = 1,
+    tag = "_L",
+    rig_name = "BotRig",
+    body = body_mat,
+    trim = trim_mat,
+    joint = joint_mat
+) {
+    child "Pauldron" + tag = box(0.18, 0.16, 0.22) {
+        at: [side * 0.30, 1.46, 0]
+        material: trim
+        rig: rig_name
+        attach(bone: "Shoulder" + tag)
+    }
+    child "UpperArm" + tag = box(0.32, 0.13, 0.13) {
+        at: [side * 0.52, 1.42, 0]
+        material: body
+        rig: rig_name
+        attach(bone: "UpperArm" + tag)
+    }
+    child "Elbow" + tag = sphere(0.082, rings: 10, segments: 12) {
+        at: [side * 0.68, 1.42, 0]
+        material: joint
+        smooth(angle: 60)
+        rig: rig_name
+        attach(bone: "ForeArm" + tag)
+    }
+    child "Gauntlet" + tag = box(0.30, 0.15, 0.16) {
+        at: [side * 0.84, 1.42, 0]
+        material: trim
+        rig: rig_name
+        attach(bone: "ForeArm" + tag)
+    }
+    child "Fist" + tag = box(0.14, 0.13, 0.13) {
+        at: [side * 1.07, 1.42, 0]
+        material: joint
+        rig: rig_name
+        attach(bone: "Hand" + tag)
+    }
+}

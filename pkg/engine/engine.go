@@ -64,6 +64,7 @@ func Launch(targetDir string, tool Tool) {
 		HoveredVert:    -1,
 		ShowAxisUnits:  true,
 		AllowFaceHover: false,
+		Lighting:       render.DefaultWorldLighting(),
 		Textures:       NewTextureManager(),
 	}
 
@@ -190,7 +191,7 @@ func Launch(targetDir string, tool Tool) {
 
 		viewDir := rl.Vector3Subtract(vp.Camera.Position, vp.Camera.Target)
 
-		if ctx.RenderMode != RenderModeCustom {
+		if !ctx.HideMeshes && ctx.RenderMode != RenderModeCustom {
 			for i := range ctx.Objects {
 				o := &ctx.Objects[i]
 				if !o.Visible {
@@ -210,6 +211,7 @@ func Launch(targetDir string, tool Tool) {
 					opts := render.MeshDrawOptions{
 						AllowHover: isHov,
 						Selected:   sel && ctx.RenderMode == RenderModeObject,
+						Lighting:   &ctx.Lighting,
 					}
 					if isHov {
 						opts.HoveredFace = ctx.HoveredFace

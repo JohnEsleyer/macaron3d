@@ -152,7 +152,7 @@ macaron build examples/01_stylized_character
 | `05_watchtower_diorama` | Scene composition with an animated beacon rig |
 | `06_sword_and_shield` | Static game props showing glTF material export |
 | `07_bot_buddies` | Two rigged boxy robots with head-tilt, head-scratch, and walk clips |
-| `08_bot_buddy` | Procedural T-pose robot with Idle / Walk / Run / Jump clips and leg IK |
+| `08_bot_buddy` | Multi-file composition (imported components, higher-order `Bot`, slot replacement) plus a procedural T-pose robot with Idle / Walk / Run / Jump clips and leg IK |
 
 ---
 

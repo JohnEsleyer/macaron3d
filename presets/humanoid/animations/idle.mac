@@ -1,0 +1,40 @@
+// Reusable humanoid Idle clip (2.0s loop).
+import "../rig.mac"
+
+anim "Idle" {
+    rig: BotRig
+    fps: 30
+    duration: 2.0
+    loop: true
+
+    key 0.0 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0, 0] }
+        pose "Chest" { rot: [0, 0, 0] }
+        pose "Head" { rot: [2, 6, -3] }
+        pose "UpperArm_L" { rot: [0, 0, -72] }
+        pose "ForeArm_L" { rot: [14, 0, -6] }
+        pose "UpperArm_R" { rot: [0, 0, 72] }
+        pose "ForeArm_R" { rot: [14, 0, 6] }
+    }
+    key 1.0 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, -0.005, 0] }
+        pose "Chest" { rot: [3, 0, 0] }
+        pose "Head" { rot: [-2, -6, 3] }
+        pose "UpperArm_L" { rot: [3, 0, -75] }
+        pose "ForeArm_L" { rot: [18, 0, -8] }
+        pose "UpperArm_R" { rot: [3, 0, 75] }
+        pose "ForeArm_R" { rot: [18, 0, 8] }
+    }
+    key 2.0 {
+        ease: "smooth"
+        pose "Pelvis" { pos: [0, 0, 0] }
+        pose "Chest" { rot: [0, 0, 0] }
+        pose "Head" { rot: [2, 6, -3] }
+        pose "UpperArm_L" { rot: [0, 0, -72] }
+        pose "ForeArm_L" { rot: [14, 0, -6] }
+        pose "UpperArm_R" { rot: [0, 0, 72] }
+        pose "ForeArm_R" { rot: [14, 0, 6] }
+    }
+}
